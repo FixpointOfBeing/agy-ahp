@@ -1,0 +1,108 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/rpc"
+
+import {
+  "moonbitlang/async/aqueue",
+  "moonbitlang/async/io",
+  "moonbitlang/async/websocket",
+  "moonbitlang/core/json",
+  "moonbitstack/moonjrpc",
+  "moonbitstack/moonjrpc/peer",
+}
+
+// Values
+pub let already_exists : Int32
+
+pub let auth_required : Int32
+
+pub let conflict : Int32
+
+pub let internal_error : Int32
+
+pub let invalid_params : Int32
+
+pub fn[T] invalid_params_error(String, data? : @json.Json) -> T raise @moonjrpc.Failed
+
+pub let invalid_request : Int32
+
+pub fn memory_frames_pair() -> (MemoryFrames, MemoryFrames)
+
+pub let method_not_found : Int32
+
+pub fn[T] method_not_found_error(String) -> T raise @moonjrpc.Failed
+
+pub let model_source_unavailable : Int32
+
+pub let not_found : Int32
+
+pub fn[T] not_found_error(String) -> T raise @moonjrpc.Failed
+
+pub let parse_error : Int32
+
+pub let permission_denied : Int32
+
+pub fn[T] permission_denied_error(String) -> T raise @moonjrpc.Failed
+
+pub let provider_not_found : Int32
+
+pub fn[T] provider_not_found_error(String) -> T raise @moonjrpc.Failed
+
+pub let repository_not_found : Int32
+
+pub fn[T] rpc_error(Int32, String, data? : @json.Json) -> T raise @moonjrpc.Failed
+
+pub let session_already_exists : Int32
+
+pub let session_not_found : Int32
+
+pub fn[T] session_not_found_error(String) -> T raise @moonjrpc.Failed
+
+pub let tcp_connection_open_failed : Int32
+
+pub let turn_in_progress : Int32
+
+pub let unsupported_protocol_version : Int32
+
+pub fn[T] unsupported_protocol_version_error(Array[String]) -> T raise @moonjrpc.Failed
+
+// Errors
+
+// Types and methods
+pub struct Endpoint {
+  peer : @peer.Peer
+}
+pub async fn Endpoint::call(Self, String, params? : @json.Json, timeout_ms? : Int32) -> @json.Json
+pub fn Endpoint::from_lines(&@io.Reader, &@io.Writer, router? : Router, limit? : Int32, timeout_ms? : Int32?, batch? : Bool) -> Self
+pub fn Endpoint::from_websocket(@websocket.Conn, router? : Router, on_recv? : (String) -> Unit, on_send? : (String) -> Unit, timeout_ms? : Int32?, batch? : Bool) -> Self
+pub fn Endpoint::new(&@peer.Frames, router? : Router, timeout_ms? : Int32?, batch? : Bool) -> Self
+pub async fn Endpoint::notify(Self, String, params? : @json.Json) -> Unit
+pub async fn Endpoint::run(Self) -> Unit
+
+pub struct MemoryFrames {
+  inbox : @aqueue.Queue[String]
+  outbox : @aqueue.Queue[String]
+}
+pub fn MemoryFrames::close(Self) -> Unit
+pub async fn MemoryFrames::recv_raw(Self) -> String?
+pub async fn MemoryFrames::send_raw(Self, String) -> Unit
+pub impl @peer.Frames for MemoryFrames
+
+pub struct Router {
+  inner : @moonjrpc.Methods
+}
+pub fn Router::call(Self, String, async (@json.Json?) -> @json.Json) -> Unit
+pub fn Router::methods(Self) -> @moonjrpc.Methods
+pub fn Router::new(on_error? : (String, Error) -> Unit) -> Self
+pub fn Router::notice(Self, String, async (@json.Json?) -> Unit) -> Unit
+
+pub struct WsFrames {
+  conn : @websocket.Conn
+  on_recv : ((String) -> Unit)?
+  on_send : ((String) -> Unit)?
+}
+pub fn WsFrames::new(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit) -> Self
+pub impl @peer.Frames for WsFrames
+
+// Type aliases
+
+// Traits
