@@ -1,5 +1,20 @@
 ///|
-/// ACP 流式事件（文本/思考/工具/用量）到 AHP 的实时映射、工具权限双向审批与 Prompt 执行循环。
+/// ACP 流式事件（文本 / 思考 / 工具调用 / 用量）到 AHP 频道动作的实时映射与 Prompt 主循环。
+///
+/// ACP 工具调用在协议上有两条路径，映射到 AHP 时必须保证每个工具只发一次 `chat/toolCallReady`：
+///
+/// 1. 免审批自动执行（如只读 `read_file`）：
+///    - ACP: `tool_call(in_progress)` ──▶ `tool_call_update(completed)`
+///    - AHP: `toolCallStart` ──▶ `toolCallReady(confirmed="not-needed")` ──▶ `toolCallComplete`
+///
+/// 2. 需用户审批（如执行终端命令，详见 `acp_permission.mbt`）：
+///    - ACP: `tool_call(pending)` ──▶ `session/request_permission` ──▶ `tool_call_update(in_progress)` ──▶ `completed`
+///    - AHP: `toolCallStart` ───────▶ `toolCallReady(options)` ──────▶ [用户批准: `toolCallConfirmed`] ──▶ `toolCallComplete`
+///
+/// 因此：
+/// - `started_tools` 记录已发过 `toolCallStart` 的工具 ID（幂等）；
+/// - `running_tools` 记录已进入执行态的工具 ID：`pending` 阶段不入集合、不抢发 `Ready`；
+///   用户批准时提前记入集合，使后续到达的 `in_progress` 不会重复发第二次 `toolCallReady`。
 
 ///|
 async fn AhpHost::route_acp_update(
@@ -12,23 +27,6 @@ async fn AhpHost::route_acp_update(
   guard self.chats.get(chat_uri) is Some(chat) else { return }
   guard chat.acp_session is Some(acp_sess) else { return }
   self.handle_acp_update(chat_uri, chat, acp_sess, note)
-}
-
-///|
-async fn AhpHost::route_acp_permission(
-  self : AhpHost,
-  req : @acp.PermissionRequest,
-) -> @acp.PermissionOutcome {
-  guard self.acp_session_to_chat.get(req.session_id) is Some(chat_uri) else {
-    return @acp.PermissionOutcome::Cancelled
-  }
-  guard self.chats.get(chat_uri) is Some(chat) else {
-    return @acp.PermissionOutcome::Cancelled
-  }
-  guard chat.acp_session is Some(acp_sess) else {
-    return @acp.PermissionOutcome::Cancelled
-  }
-  self.handle_acp_permission(chat_uri, chat, acp_sess, req)
 }
 
 ///|
@@ -53,7 +51,7 @@ async fn AhpHost::ensure_tool_started(
 }
 
 ///|
-/// 若工具尚未进入 running 态，发送一次 `confirmed="not-needed"` 的 `chat/toolCallReady`（幂等防重）。
+/// 若工具尚未进入执行态，发送一次免审批的 `chat/toolCallReady(confirmed="not-needed")`。
 async fn AhpHost::emit_tool_ready_once(
   self : AhpHost,
   chat_uri : String,
@@ -66,6 +64,7 @@ async fn AhpHost::emit_tool_ready_once(
     return
   }
   acp_sess.running_tools.insert(tool_call_id)
+  // MoonBit 语法注记：`key?=expr` 表示将 `Option[T]` 传给可选参数 `key? : T`（`None` 时自动省略该参数）
   self.apply_and_broadcast_action(
     chat_uri,
     @ahp.action_chat_tool_call_ready(
@@ -194,7 +193,6 @@ async fn AhpHost::handle_acp_tool_call(
     ev.tool_name.unwrap_or(ev.tool_call_id),
     title,
   )
-  // status == "pending" 时可能紧随 session/request_permission，绝不抢发 confirmed="not-needed"
   let is_executing_or_done = ev.status == Some("in_progress") ||
     ev.status == Some("completed") ||
     ev.status == Some("failed")
@@ -312,151 +310,6 @@ async fn AhpHost::handle_acp_update(
       )
     _ => ()
   }
-}
-
-///|
-/// 响应 ACP 反向请求 `session/request_permission`：向 VS Code 弹出审批卡片并挂起等待用户决定。
-async fn AhpHost::handle_acp_permission(
-  self : AhpHost,
-  chat_uri : String,
-  chat : ChatRecord,
-  acp_sess : AcpChatSession,
-  req : @acp.PermissionRequest,
-) -> @acp.PermissionOutcome {
-  guard chat.state.active_turn is Some(active) else {
-    return @acp.PermissionOutcome::Cancelled
-  }
-  let turn_id = active.id
-  acp_sess.markdown_part_id = None
-  acp_sess.reasoning_part_id = None
-  acp_sess.tool_titles[req.tool_call_id] = req.title
-  if format_tool_json(req.raw_input) is Some(inp) {
-    acp_sess.tool_inputs[req.tool_call_id] = inp
-  }
-
-  self.ensure_tool_started(
-    chat_uri,
-    acp_sess,
-    turn_id,
-    req.tool_call_id,
-    req.tool_name.unwrap_or(req.tool_call_id),
-    req.title,
-  )
-
-  let ahp_options : Array[Json] = req.options.map(opt => {
-    let kind = if opt.kind.has_prefix("allow") { "approve" } else { "deny" }
-    Json::object({
-      "id": Json::string(opt.option_id),
-      "label": Json::string(opt.name),
-      "kind": Json::string(kind),
-    })
-  })
-  self.apply_and_broadcast_action(
-    chat_uri,
-    @ahp.action_chat_tool_call_ready(
-      turn_id,
-      req.tool_call_id,
-      req.title,
-      tool_input?=acp_sess.tool_inputs.get(req.tool_call_id),
-      options=ahp_options,
-    ),
-  )
-  self.sync_chat_summary(chat)
-
-  let reply : @aqueue.Queue[@acp.PermissionOutcome] = @aqueue.Queue(
-    kind=Unbounded,
-  )
-  acp_sess.pending_permissions[req.tool_call_id] = PendingPermission::{
-    turn_id,
-    options: req.options,
-    reply,
-  }
-  reply.get()
-}
-
-///|
-/// 从用户提交的 `selectedOptionId` 或 `approved` 布尔值中解析出对应的 ACP `optionId`。
-fn resolve_permission_option_id(
-  action_obj : Map[String, Json],
-  approved : Bool,
-  options : Array[@acp.PermissionOption],
-) -> String? {
-  if action_obj.get("selectedOptionId") is Some(String(id)) {
-    return Some(id)
-  }
-  for opt in options {
-    if opt.kind.has_prefix("allow") == approved {
-      return Some(opt.option_id)
-    }
-  }
-  None
-}
-
-///|
-/// 处理客户端通过 `dispatchAction(chat/toolCallConfirmed)` 提交的权限审批决定。
-async fn AhpHost::handle_tool_call_confirmed(
-  self : AhpHost,
-  chat : ChatRecord,
-  action_obj : Map[String, Json],
-  raw_action : Json,
-  origin : @ahp.ActionOrigin,
-) -> Unit {
-  guard chat.acp_session is Some(acp_sess) else {
-    self.broadcast_action(
-      chat.resource,
-      raw_action,
-      origin~,
-      rejection_reason="no active ACP session for tool confirmation",
-    )
-    return
-  }
-  guard action_obj.get("toolCallId") is Some(String(tool_call_id)) else {
-    self.broadcast_action(
-      chat.resource,
-      raw_action,
-      origin~,
-      rejection_reason="missing toolCallId",
-    )
-    return
-  }
-  guard acp_sess.pending_permissions.get(tool_call_id) is Some(pending) else {
-    self.broadcast_action(
-      chat.resource,
-      raw_action,
-      origin~,
-      rejection_reason="permission request is not pending",
-    )
-    return
-  }
-  if action_obj.get("turnId") is Some(String(tid)) && tid != pending.turn_id {
-    self.broadcast_action(
-      chat.resource,
-      raw_action,
-      origin~,
-      rejection_reason="turnId does not match pending permission request",
-    )
-    return
-  }
-
-  let approved = action_obj.get("approved") is Some(True)
-  let selected_id = resolve_permission_option_id(
-    action_obj,
-    approved,
-    pending.options,
-  )
-
-  acp_sess.pending_permissions.remove(tool_call_id)
-  if approved {
-    acp_sess.running_tools.insert(tool_call_id)
-  }
-  self.apply_and_broadcast_action(chat.resource, raw_action, origin~)
-  self.sync_chat_summary(chat)
-
-  let outcome = match selected_id {
-    Some(id) => @acp.PermissionOutcome::Selected(id)
-    None => @acp.PermissionOutcome::Cancelled
-  }
-  let _ = pending.reply.try_put(outcome)
 }
 
 ///|

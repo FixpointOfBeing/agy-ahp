@@ -311,6 +311,8 @@ async fn AhpHost::apply_and_broadcast_action(
   } else if self.chats.get(channel) is Some(chat) {
     chat.state = @ahp.reduce_chat(chat.state, action)
   }
+  // MoonBit 语法注记：`origin?` 不是 Rust 的 `?` 错误提前返回，
+  // 而是把 `origin : ActionOrigin?` 原样转发给下游的可选命名参数 `origin? : ActionOrigin`。
   self.broadcast_action(channel, action, origin?)
 }
 
