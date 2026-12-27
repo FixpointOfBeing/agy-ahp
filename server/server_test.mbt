@@ -3,9 +3,13 @@
 async fn with_test_server(
   auth_token? : String,
   on_log? : (String) -> Unit,
+  mock_chunk_delay_ms? : Int = 0,
   test_body : async (Int) -> Unit,
 ) -> Unit {
-  let host = @bridge.AhpHost::new_mock(default_directory="file:///workspace")
+  let host = @bridge.AhpHost::new_mock(
+    default_directory="file:///workspace",
+    mock_chunk_delay_ms~,
+  )
   let config = @server.ServerConfig::{
     host: "127.0.0.1",
     port: 0,
@@ -166,4 +170,89 @@ async test "WebSocket /ahp enforces optional bearer or query auth token" {
       })
     },
   )
+}
+
+///|
+async test "WebSocket /ahp streams M2 mock chat reply end-to-end" {
+  with_test_server(mock_chunk_delay_ms=0, async fn(port) {
+    let ws = @websocket.connect("ws://127.0.0.1:\{port}/ahp")
+    let client = @rpc.Endpoint::from_websocket(ws, timeout_ms=Some(2000))
+    let notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(kind=Unbounded)
+
+    @async.with_task_group(async fn(group) {
+      group.spawn_bg(no_wait=true, async fn() {
+        client.run(
+          on_notify=(meth, params) => { let _ = notices.try_put((meth, params)) },
+        )
+      })
+
+      let _ = client.call(
+        "initialize",
+        params=Json::object({
+          "channel": Json::string("ahp-root://"),
+          "clientId": Json::string("ws-m2-client"),
+          "protocolVersions": Json::array([Json::string("1.0.0")]),
+          "initialSubscriptions": Json::array([Json::string("ahp-root://")]),
+        }),
+      )
+      let _ = client.call(
+        "createSession",
+        params=Json::object({ "channel": Json::string("ahp-session:/ws-1") }),
+      )
+      let sub_s = client.call(
+        "subscribe",
+        params=Json::object({ "channel": Json::string("ahp-session:/ws-1") }),
+      )
+      guard sub_s is Object(so) &&
+        so.get("snapshot") is Some(Object(sn)) &&
+        sn.get("state") is Some(Object(st)) &&
+        st.get("defaultChat") is Some(String(chat_uri)) else {
+        abort("missing defaultChat")
+      }
+      let _ = client.call(
+        "subscribe",
+        params=Json::object({ "channel": Json::string(chat_uri) }),
+      )
+
+      client.notify(
+        "dispatchAction",
+        params=Json::object({
+          "channel": Json::string(chat_uri),
+          "clientSeq": Json::number(1.0),
+          "action": Json::object({
+            "type": Json::string("chat/turnStarted"),
+            "turnId": Json::string("ws-turn-1"),
+            "startedAt": Json::string("2026-12-27T13:15:00.000Z"),
+            "message": Json::object({
+              "text": Json::string("ping over ws"),
+              "origin": Json::object({ "kind": Json::string("user") }),
+            }),
+          }),
+        }),
+      )
+
+      let mut saw_delta = false
+      let mut saw_complete = false
+      for ;; {
+        let (meth, params) = notices.get()
+        if meth == "action" &&
+          params is Some(Object(env_o)) &&
+          env_o.get("action") is Some(Object(act_o)) &&
+          act_o.get("type") is Some(String(t)) {
+          if t == "chat/delta" {
+            saw_delta = true
+          } else if t == "chat/turnComplete" {
+            saw_complete = true
+            break
+          }
+        }
+      }
+      assert_true(saw_delta)
+      assert_true(saw_complete)
+
+      ws.send_close()
+      ws.close()
+      group.return_immediately(())
+    })
+  })
 }

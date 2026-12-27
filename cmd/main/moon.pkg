@@ -1,6 +1,7 @@
 // CLI entrypoint for agy-ahp (M1: Mock AHP Host with raw JSON-RPC wire-tap logging).
 
 import {
+  "fixpointofbeing/agy-ahp/ahp",
   "fixpointofbeing/agy-ahp/bridge",
   "fixpointofbeing/agy-ahp/server",
   "moonbitlang/core/env",

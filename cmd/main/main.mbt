@@ -10,7 +10,7 @@ priv struct CliOptions {
 
 ///|
 fn print_usage() -> Unit {
-  println("agy-ahp — Agent Host Protocol (AHP 1.2.0) server (M1 Mock Host)")
+  println("agy-ahp — Agent Host Protocol (AHP 1.2.0) server (M2 Mock Host)")
   println("")
   println("Usage: agy-ahp [options]")
   println("  --host <addr>    Bind address (default: 127.0.0.1)")
@@ -113,6 +113,12 @@ fn default_directory_uri() -> String? {
 }
 
 ///|
+fn log_with_timestamp(line : String) -> Unit {
+  let ts = @ahp.format_iso8601_utc(@env.now().reinterpret_as_int64())
+  println("[\{ts}] \{line}")
+}
+
+///|
 async fn main {
   let opts = parse_cli_args(@env.args())
   if opts.show_help {
@@ -126,7 +132,7 @@ async fn main {
     None => @bridge.AhpHost::new_mock()
   }
   let on_log : ((String) -> Unit)? = if opts.verbose {
-    Some(line => println(line))
+    Some(log_with_timestamp)
   } else {
     None
   }
@@ -140,7 +146,7 @@ async fn main {
 
   let srv = @server.AhpServer::bind(config, host)
   let actual_port = srv.port()
-  println("agy-ahp M1 Mock Host listening:")
+  println("agy-ahp M2 Mock Host listening:")
   println("  Health check : http://\{opts.host}:\{actual_port}/healthz")
   println("  AHP WebSocket: ws://\{opts.host}:\{actual_port}\{opts.ws_path}")
   println("  VS Code addr : \{opts.host}:\{actual_port}\{opts.ws_path}")
