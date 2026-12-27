@@ -1,16 +1,4 @@
 ///|
-/// 单条 WebSocket 客户端连接的本地状态（类似 Rust 里每个连接 task 独占的 struct）。
-priv struct ClientState {
-  mut initialized : Bool
-  subscriptions : Set[String]
-}
-
-///|
-fn ClientState::new() -> ClientState {
-  ClientState::{ initialized: false, subscriptions: Set([]) }
-}
-
-///|
 fn require_object(
   params : Json?,
   meth : String,
@@ -97,12 +85,12 @@ fn AhpHost::handle_ping(
 /// 处理 `initialize`：协商协议版本、登记初始订阅并返回对应快照。
 fn AhpHost::handle_initialize(
   self : AhpHost,
-  client : ClientState,
+  client : ConnectedClient,
   params : Json?,
 ) -> Json raise @moonjrpc.Failed {
   let obj = require_object(params, "initialize")
   require_root_channel(obj)
-  let _ = require_string(obj, "clientId")
+  let client_id = require_string(obj, "clientId")
   let offered = require_string_array(obj, "protocolVersions")
   let initial_subs = optional_string_array(obj, "initialSubscriptions")
 
@@ -124,6 +112,8 @@ fn AhpHost::handle_initialize(
   }
 
   client.initialized = true
+  client.client_id = client_id
+  client.subscriptions.clear()
   for channel in initial_subs {
     client.subscriptions.insert(channel)
   }
@@ -140,30 +130,16 @@ fn AhpHost::handle_initialize(
 }
 
 ///|
-/// 处理 `listSessions`：M1 阶段暂无会话，返回空列表 `{ "items": [] }`。
-fn AhpHost::handle_list_sessions(
-  _self : AhpHost,
-  params : Json?,
-) -> Json raise @moonjrpc.Failed {
-  let obj = require_object(params, "listSessions")
-  require_root_channel(obj)
-  Json::object({ "items": Json::array([]) })
-}
-
-///|
-/// 处理 `subscribe`：返回指定频道快照并记录订阅（不支持窗口流控）。
+/// 处理 `subscribe`：返回指定频道快照并记录订阅。
+/// 按 AHP 规范，`params.flowControl` 只是客户端对窗口流控的可选提议（offer）；
+/// 服务端若不启用窗口流控，只需在返回结果中省略 `flowControl` 并直接返回 `snapshot`（普通投递模式）。
 fn AhpHost::handle_subscribe(
   self : AhpHost,
-  client : ClientState,
+  client : ConnectedClient,
   params : Json?,
 ) -> Json raise @moonjrpc.Failed {
   let obj = require_object(params, "subscribe")
   let channel = require_string(obj, "channel")
-  match obj.get("flowControl") {
-    None | Some(Null) => ()
-    Some(_) =>
-      @rpc.invalid_params_error("windowed delivery (flowControl) is not supported")
-  }
   guard self.snapshot_for(channel) is Some(snapshot) else {
     @rpc.session_not_found_error(channel)
   }
@@ -172,7 +148,7 @@ fn AhpHost::handle_subscribe(
 }
 
 ///|
-/// 处理 `resolveSessionConfig`：M1 返回空配置表单，便于 VS Code 正常渲染新建会话界面。
+/// 处理 `resolveSessionConfig`：M1/M2 返回空配置表单，便于 VS Code 正常渲染新建会话界面。
 fn AhpHost::handle_resolve_session_config(
   _self : AhpHost,
   params : Json?,
@@ -193,7 +169,7 @@ fn AhpHost::handle_resolve_session_config(
 
 ///|
 /// 处理 `unsubscribe` 通知（或兼容误作 Request 发来的调用）：移除本地订阅记录。
-fn handle_unsubscribe(client : ClientState, params : Json?) -> Unit {
+fn handle_unsubscribe(client : ConnectedClient, params : Json?) -> Unit {
   if params is Some(Object(obj)) {
     if obj.get("channel") is Some(String(channel)) {
       client.subscriptions.remove(channel)
@@ -207,37 +183,64 @@ pub async fn AhpHost::serve_connection(
   self : AhpHost,
   endpoint : @rpc.Endpoint,
 ) -> Unit {
-  let client = ClientState::new()
-  endpoint.run(
-    on_request=(meth, params) => {
-      match meth {
-        "ping" => self.handle_ping(params)
-        "initialize" => self.handle_initialize(client, params)
-        _ => {
-          if !client.initialized {
-            @rpc.rpc_error(
-              -32000,
-              "connection not initialized; call initialize first",
-            )
-          }
-          match meth {
-            "listSessions" => self.handle_list_sessions(params)
-            "subscribe" => self.handle_subscribe(client, params)
-            "resolveSessionConfig" => self.handle_resolve_session_config(params)
-            "unsubscribe" => {
-              handle_unsubscribe(client, params)
-              Json::null()
+  let conn_id = self.next_conn_id
+  self.next_conn_id += 1
+  let client = ConnectedClient::{
+    endpoint,
+    initialized: false,
+    client_id: "unknown",
+    subscriptions: Set([]),
+  }
+  self.clients[conn_id] = client
+  defer self.clients.remove(conn_id)
+
+  // 用任务组承载该连接触发的后台流式回复协程，连接断开时自动清理不泄漏
+  @async.with_task_group(async fn(group) {
+    endpoint.run(
+      on_request=async fn(meth, params) {
+        match meth {
+          "ping" => self.handle_ping(params)
+          "initialize" => self.handle_initialize(client, params)
+          "reconnect" => self.handle_reconnect(client, params)
+          _ => {
+            if !client.initialized {
+              @rpc.rpc_error(
+                -32000,
+                "connection not initialized; call initialize first",
+              )
             }
-            _ => @rpc.method_not_found_error(meth)
+            match meth {
+              "listSessions" => self.handle_list_sessions(params)
+              "subscribe" => self.handle_subscribe(client, params)
+              "resolveSessionConfig" =>
+                self.handle_resolve_session_config(params)
+              "createSession" => self.handle_create_session(params)
+              "disposeSession" => self.handle_dispose_session(params)
+              "fetchTurns" => self.handle_fetch_turns(params)
+              "dispatchAction" => {
+                self.handle_dispatch_action(group, client, params)
+                Json::null()
+              }
+              "unsubscribe" => {
+                handle_unsubscribe(client, params)
+                Json::null()
+              }
+              _ => @rpc.method_not_found_error(meth)
+            }
           }
         }
-      }
-    },
-    on_notify=fn(meth, params) {
-      match meth {
-        "unsubscribe" => handle_unsubscribe(client, params)
-        _ => ()
-      }
-    },
-  )
+      },
+      on_notify=async fn(meth, params) {
+        if !client.initialized {
+          return
+        }
+        match meth {
+          "unsubscribe" => handle_unsubscribe(client, params)
+          "dispatchAction" =>
+            self.handle_dispatch_action(group, client, params)
+          _ => ()
+        }
+      },
+    )
+  })
 }

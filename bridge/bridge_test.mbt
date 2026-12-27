@@ -176,16 +176,22 @@ async test "listSessions, subscribe, unsubscribe, and unknown methods" {
     )
     assert_eq(missing.code, @rpc.session_not_found)
 
-    // subscribe 携带 flowControl 返回 InvalidParams (-32602)
-    let windowed = expect_failure(
-      client,
+    // subscribe 携带 flowControl 提议时，按 AHP 规范回退普通投递：返回 snapshot 且不含 flowControl
+    let windowed = client.call(
       "subscribe",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "flowControl": Json::object({}),
+        "flowControl": Json::object({
+          "receive": Json::object({
+            "windowBytes": Json::number(1048576.0),
+            "maxFrameBytes": Json::number(16777216.0),
+          }),
+        }),
       }),
     )
-    assert_eq(windowed.code, @rpc.invalid_params)
+    guard windowed is Object(w_obj) else { abort("expected subscribe object") }
+    assert_true(w_obj.get("snapshot") is Some(Object(_)))
+    assert_eq(w_obj.get("flowControl"), None)
 
     // unsubscribe 通知不报错，随后 ping 仍正常返回
     client.notify(
@@ -205,5 +211,334 @@ async test "listSessions, subscribe, unsubscribe, and unknown methods" {
       params=Json::object({ "channel": Json::string("ahp-root://") }),
     )
     assert_eq(unknown.code, @rpc.method_not_found)
+  })
+}
+
+///|
+/// 在内存通道上启动 Mock `AhpHost`，并把服务端推送的每条通知写入 `notices` 队列供断言。
+async fn with_mock_host_and_notices(
+  mock_chunk_delay_ms? : Int = 0,
+  test_body : async (@rpc.Endpoint, @aqueue.Queue[(String, Json?)]) -> Unit,
+) -> Unit {
+  let host = @bridge.AhpHost::new_mock(
+    default_directory="file:///workspace",
+    mock_chunk_delay_ms~,
+  )
+  let (client_frames, server_frames) = @rpc.memory_frames_pair()
+  let client = @rpc.Endpoint::from_memory(client_frames, timeout_ms=Some(2000))
+  let server = @rpc.Endpoint::from_memory(server_frames, timeout_ms=Some(2000))
+  let notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(kind=Unbounded)
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(async fn() { host.serve_connection(server) })
+    group.spawn_bg(async fn() {
+      client.run(
+        on_notify=(meth, params) => { let _ = notices.try_put((meth, params)) },
+      )
+    })
+    defer {
+      client_frames.close()
+      server_frames.close()
+    }
+    test_body(client, notices)
+  })
+}
+
+///|
+fn extract_action_type(params : Json?) -> String? {
+  match params {
+    Some(Object(obj)) =>
+      match obj.get("action") {
+        Some(Object(action)) =>
+          match action.get("type") {
+            Some(String(t)) => Some(t)
+            _ => None
+          }
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+async test "createSession, listSessions, subscribe, and disposeSession lifecycle" {
+  with_mock_host_and_notices(async fn(client, notices) {
+    let _ = do_initialize(client)
+
+    // 未知 provider 返回 ProviderNotFound (-32002)
+    let bad_provider = expect_failure(
+      client,
+      "createSession",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/s-bad"),
+        "provider": Json::string("no-such-agent"),
+      }),
+    )
+    assert_eq(bad_provider.code, @rpc.provider_not_found)
+
+    // 创建会话成功
+    let created = client.call(
+      "createSession",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/s1"),
+        "provider": Json::string("antigravity"),
+      }),
+    )
+    assert_eq(created, Json::null())
+
+    // 重复创建返回 SessionAlreadyExists (-32003)
+    let dup = expect_failure(
+      client,
+      "createSession",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/s1"),
+        "provider": Json::string("antigravity"),
+      }),
+    )
+    assert_eq(dup.code, @rpc.session_already_exists)
+
+    // 根频道收到 activeSessionsChanged 与 root/sessionAdded 通知
+    let (m1, p1) = notices.get()
+    assert_eq(m1, "action")
+    assert_eq(extract_action_type(p1), Some("root/activeSessionsChanged"))
+    let (m2, _) = notices.get()
+    assert_eq(m2, "root/sessionAdded")
+
+    // listSessions 返回新建会话
+    let listed = client.call(
+      "listSessions",
+      params=Json::object({ "channel": Json::string("ahp-root://") }),
+    )
+    guard listed is Object(list_obj) &&
+      list_obj.get("items") is Some(Array(items)) else {
+      abort("expected items array")
+    }
+    assert_eq(items.length(), 1)
+
+    // 订阅 session 频道，拿到默认 chat URI
+    let sub_session = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/s1") }),
+    )
+    guard sub_session is Object(sub_obj) &&
+      sub_obj.get("snapshot") is Some(Object(snap_obj)) &&
+      snap_obj.get("state") is Some(Object(state_obj)) &&
+      state_obj.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("expected session snapshot with defaultChat")
+    }
+    assert_true(chat_uri.has_prefix("ahp-chat:"))
+
+    // 销毁会话并验证 listSessions 变空
+    let disposed = client.call(
+      "disposeSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/s1") }),
+    )
+    assert_eq(disposed, Json::null())
+    let after = client.call(
+      "listSessions",
+      params=Json::object({ "channel": Json::string("ahp-root://") }),
+    )
+    assert_eq(after, Json::object({ "items": Json::array([]) }))
+  })
+}
+
+///|
+async test "dispatchAction(chat/turnStarted) streams mock reply to completion" {
+  with_mock_host_and_notices(mock_chunk_delay_ms=0, async fn(client, notices) {
+    let _ = do_initialize(client, initial_subscriptions=[])
+    let _ = client.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/s-chat") }),
+    )
+    let sub_session = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/s-chat") }),
+    )
+    guard sub_session is Object(sub_obj) &&
+      sub_obj.get("snapshot") is Some(Object(snap_obj)) &&
+      snap_obj.get("state") is Some(Object(state_obj)) &&
+      state_obj.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+
+    // 仅订阅 chat 频道，便于精确验证该频道的 action 序列
+    client.notify(
+      "unsubscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/s-chat") }),
+    )
+    let _ = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+
+    // 发送用户消息启动 Turn
+    client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(1.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string("turn-1"),
+          "startedAt": Json::string("2026-12-27T13:00:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("你好 MoonBit"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+          }),
+        }),
+      }),
+    )
+
+    // 收集 action 通知直到 chat/turnComplete
+    let seen_types : Array[String] = []
+    let assembled = StringBuilder()
+    for ;; {
+      let (meth, params) = notices.get()
+      assert_eq(meth, "action")
+      guard extract_action_type(params) is Some(t) else {
+        abort("missing action.type")
+      }
+      seen_types.push(t)
+      if t == "chat/delta" {
+        if params is Some(Object(env_obj)) &&
+          env_obj.get("action") is Some(Object(act_obj)) &&
+          act_obj.get("content") is Some(String(chunk)) {
+          assembled.write_string(chunk)
+        }
+      }
+      if t == "chat/turnComplete" {
+        break
+      }
+    }
+
+    assert_eq(seen_types[0], "chat/turnStarted")
+    assert_eq(seen_types[1], "chat/responsePart")
+    assert_true(seen_types.contains("chat/delta"))
+    assert_eq(seen_types[seen_types.length() - 1], "chat/turnComplete")
+    assert_true(assembled.to_string().contains("你好 MoonBit"))
+
+    // 再次 subscribe chat 快照，验证已完成 Turn 已持久化在内存状态中
+    let final_sub = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    guard final_sub is Object(fs_obj) &&
+      fs_obj.get("snapshot") is Some(Object(fs_snap)) &&
+      fs_snap.get("state") is Some(Object(chat_state)) &&
+      chat_state.get("turns") is Some(Array(turns)) else {
+      abort("expected final chat snapshot with turns")
+    }
+    assert_eq(turns.length(), 1)
+    assert_eq(chat_state.get("activeTurn"), None)
+  })
+}
+
+///|
+async test "chat/turnCancelled stops an in-flight mock streaming turn" {
+  with_mock_host_and_notices(mock_chunk_delay_ms=30, async fn(client, notices) {
+    let _ = do_initialize(client, initial_subscriptions=[])
+    let _ = client.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/s-cancel") }),
+    )
+    let sub_session = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/s-cancel") }),
+    )
+    guard sub_session is Object(sub_obj) &&
+      sub_obj.get("snapshot") is Some(Object(snap_obj)) &&
+      snap_obj.get("state") is Some(Object(state_obj)) &&
+      state_obj.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    client.notify(
+      "unsubscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/s-cancel") }),
+    )
+    let _ = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+
+    client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(1.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string("turn-cancel"),
+          "startedAt": Json::string("2026-12-27T13:00:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("cancel me"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+          }),
+        }),
+      }),
+    )
+
+    // 收到 chat/turnStarted 后立即取消
+    let (_, first) = notices.get()
+    assert_eq(extract_action_type(first), Some("chat/turnStarted"))
+    client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(2.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnCancelled"),
+          "turnId": Json::string("turn-cancel"),
+          "duration": Json::number(5.0),
+        }),
+      }),
+    )
+
+    let mut saw_cancelled = false
+    for ;; {
+      let (_, p) = notices.get()
+      if extract_action_type(p) == Some("chat/turnCancelled") {
+        saw_cancelled = true
+        break
+      }
+    }
+    assert_true(saw_cancelled)
+
+    // 快照中该 Turn 状态应为 cancelled 且不再有 activeTurn
+    let snap = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    guard snap is Object(s_obj) &&
+      s_obj.get("snapshot") is Some(Object(snap_o)) &&
+      snap_o.get("state") is Some(Object(st)) &&
+      st.get("turns") is Some(Array(turns)) &&
+      turns.length() == 1 &&
+      turns[0] is Object(turn_obj) else {
+      abort("expected 1 cancelled turn")
+    }
+    assert_eq(turn_obj.get("state"), Some(Json::string("cancelled")))
+  })
+}
+
+///|
+async test "reconnect restores surviving subscriptions in snapshot mode" {
+  with_mock_host(async fn(client) {
+    let res = client.call(
+      "reconnect",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "clientId": Json::string("reconnecting-client"),
+        "lastSeenServerSeq": Json::number(0.0),
+        "subscriptions": Json::array([
+          Json::string("ahp-root://"),
+          Json::string("ahp-session:/gone"),
+        ]),
+      }),
+    )
+    guard res is Object(obj) && obj.get("snapshots") is Some(Array(snaps)) else {
+      abort("expected snapshot reconnect result")
+    }
+    assert_eq(obj.get("type"), Some(Json::string("snapshot")))
+    assert_eq(snaps.length(), 1)
   })
 }

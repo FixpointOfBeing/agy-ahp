@@ -1,12 +1,15 @@
-// AHP state host and RPC request/notification handlers (M1: Mock Host).
+// AHP state host and RPC request/notification handlers (M2: in-memory sessions + streaming Mock replies).
 
 import {
   "fixpointofbeing/agy-ahp/ahp",
   "fixpointofbeing/agy-ahp/rpc",
+  "moonbitlang/async",
+  "moonbitlang/core/env",
   "moonbitstack/moonjrpc",
 }
 
 import {
   "moonbitlang/async",
+  "moonbitlang/async/aqueue",
   "moonbitstack/moonjrpc",
 } for "test"
