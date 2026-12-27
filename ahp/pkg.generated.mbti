@@ -1,0 +1,88 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/ahp"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn compare_semver(SemVer, SemVer) -> Int32
+
+pub fn negotiate_protocol_version(Array[String]) -> String? raise InvalidProtocolVersion
+
+pub fn parse_semver(String) -> SemVer raise InvalidProtocolVersion
+
+pub let protocol_version : String
+
+pub let root_channel : String
+
+pub let supported_protocol_versions : Array[String]
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror InvalidProtocolVersion {
+  InvalidProtocolVersion(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct AgentInfo {
+  provider : String
+  display_name : String
+  description : String
+  models : Array[SessionModelInfo]
+}
+pub fn AgentInfo::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InitializeResult {
+  protocol_version : String
+  server_seq : Int64
+  server_info : ServerInfo
+  snapshots : Array[Snapshot]
+  default_directory : String?
+  path_style : String?
+}
+pub fn InitializeResult::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RootState {
+  agents : Array[AgentInfo]
+  active_sessions : Int32
+}
+pub fn RootState::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SemVer {
+  major : Int64
+  minor : Int64
+  patch : Int64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ServerInfo {
+  name : String
+  version : String
+}
+pub fn ServerInfo::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SessionModelInfo {
+  id : String
+  provider : String
+  name : String
+}
+pub fn SessionModelInfo::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Snapshot {
+  resource : String
+  state : @json.Json
+  from_seq : Int64
+}
+pub fn Snapshot::to_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits
