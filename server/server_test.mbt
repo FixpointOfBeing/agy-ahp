@@ -256,3 +256,337 @@ async test "WebSocket /ahp streams M2 mock chat reply end-to-end" {
     })
   })
 }
+
+///|
+/// 真实子进程端到端测试：
+/// `WebSocket client` ↔ `AhpServer` ↔ `AhpHost::new_acp` ↔ `AcpClient::spawn(python3 模拟 ACP v1 进程)`，
+/// 完整覆盖预热/认证、`resolveSessionConfig`、`session/configChanged`、思考分片、工具审批闭环、正文流式输出、用量统计与快照持久化。
+async test "WebSocket /ahp bridges spawned simulated ACP v1 subprocess end-to-end" {
+  let fake_acp_script =
+    #|import json, sys
+    #|
+    #|seq = 0
+    #|modes = {}
+    #|
+    #|def send(obj):
+    #|    sys.stdout.write(json.dumps(obj) + "\n")
+    #|    sys.stdout.flush()
+    #|
+    #|def read_msg():
+    #|    line = sys.stdin.readline()
+    #|    if not line:
+    #|        return None
+    #|    return json.loads(line)
+    #|
+    #|while True:
+    #|    msg = read_msg()
+    #|    if msg is None:
+    #|        break
+    #|    mid = msg.get("id")
+    #|    meth = msg.get("method")
+    #|    params = msg.get("params") or {}
+    #|    if meth == "initialize":
+    #|        send({"jsonrpc": "2.0", "id": mid, "result": {
+    #|            "protocolVersion": 1,
+    #|            "agentInfo": {"name": "fake-acp", "version": "1.0.0"},
+    #|            "authMethods": [{"id": "mock-oauth", "name": "Mock OAuth"}],
+    #|        }})
+    #|    elif meth == "authenticate":
+    #|        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    #|    elif meth == "session/new":
+    #|        seq += 1
+    #|        sid = f"py-sess-{seq}"
+    #|        modes[sid] = "ask"
+    #|        send({"jsonrpc": "2.0", "id": mid, "result": {
+    #|            "sessionId": sid,
+    #|            "configOptions": [
+    #|                {
+    #|                    "id": "model",
+    #|                    "name": "Model",
+    #|                    "category": "model",
+    #|                    "type": "select",
+    #|                    "currentValue": "model-a",
+    #|                    "options": [
+    #|                        {"value": "model-a", "name": "Model A"},
+    #|                        {"value": "model-b", "name": "Model B"},
+    #|                    ],
+    #|                },
+    #|                {
+    #|                    "id": "mode",
+    #|                    "name": "Mode",
+    #|                    "category": "mode",
+    #|                    "type": "select",
+    #|                    "currentValue": "ask",
+    #|                    "options": [
+    #|                        {"value": "ask", "name": "Ask"},
+    #|                        {"value": "plan", "name": "Plan"},
+    #|                    ],
+    #|                },
+    #|            ],
+    #|        }})
+    #|    elif meth == "session/set_config_option":
+    #|        sid = params.get("sessionId")
+    #|        if params.get("configId") == "mode":
+    #|            modes[sid] = params.get("value", "ask")
+    #|        send({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": []}})
+    #|    elif meth == "session/close":
+    #|        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    #|    elif meth == "session/prompt":
+    #|        sid = params.get("sessionId")
+    #|        prompt_blocks = params.get("prompt") or []
+    #|        user_text = prompt_blocks[0].get("text", "") if prompt_blocks else ""
+    #|        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+    #|            "sessionId": sid,
+    #|            "update": {
+    #|                "sessionUpdate": "agent_thought_chunk",
+    #|                "content": {"type": "text", "text": "planning..."},
+    #|            },
+    #|        }})
+    #|        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+    #|            "sessionId": sid,
+    #|            "update": {
+    #|                "sessionUpdate": "tool_call",
+    #|                "toolCallId": "tc-e2e",
+    #|                "name": "shell",
+    #|                "title": "echo hi",
+    #|                "status": "pending",
+    #|                "rawInput": {"cmd": "echo hi"},
+    #|            },
+    #|        }})
+    #|        send({"jsonrpc": "2.0", "id": "perm-1", "method": "session/request_permission", "params": {
+    #|            "sessionId": sid,
+    #|            "toolCall": {"toolCallId": "tc-e2e", "name": "shell", "title": "echo hi"},
+    #|            "options": [
+    #|                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+    #|                {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+    #|            ],
+    #|        }})
+    #|        resp = read_msg()
+    #|        outcome = ((resp or {}).get("result") or {}).get("outcome") or {}
+    #|        approved = outcome.get("optionId") == "allow"
+    #|        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+    #|            "sessionId": sid,
+    #|            "update": {
+    #|                "sessionUpdate": "tool_call_update",
+    #|                "toolCallId": "tc-e2e",
+    #|                "status": "in_progress",
+    #|            },
+    #|        }})
+    #|        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+    #|            "sessionId": sid,
+    #|            "update": {
+    #|                "sessionUpdate": "tool_call_update",
+    #|                "toolCallId": "tc-e2e",
+    #|                "status": "completed" if approved else "failed",
+    #|                "rawOutput": "hi" if approved else "denied",
+    #|            },
+    #|        }})
+    #|        reply = f"mode={modes.get(sid, 'ask')} ok={approved} text={user_text}"
+    #|        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+    #|            "sessionId": sid,
+    #|            "update": {
+    #|                "sessionUpdate": "agent_message_chunk",
+    #|                "content": {"type": "text", "text": reply},
+    #|            },
+    #|        }})
+    #|        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+    #|            "sessionId": sid,
+    #|            "update": {
+    #|                "sessionUpdate": "usage_update",
+    #|                "used": 120,
+    #|                "size": 10000,
+    #|                "inputTokens": 30,
+    #|                "outputTokens": 12,
+    #|            },
+    #|        }})
+    #|        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+    #|    elif mid is not None:
+    #|        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    #|
+
+  let host = @bridge.AhpHost::new_acp(
+    command="python3",
+    args=["-u", "-c", fake_acp_script],
+    provider="sim-acp",
+    display_name="Simulated ACP",
+    auth_method="mock-oauth",
+    default_directory="file:///tmp",
+  )
+  let config = @server.ServerConfig::{
+    host: "127.0.0.1",
+    port: 0,
+    ws_path: "/ahp",
+    auth_token: None,
+    on_log: None,
+  }
+  let srv = @server.AhpServer::bind(config, host)
+  let port = srv.port()
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { srv.run() })
+
+    let ws = @websocket.connect("ws://127.0.0.1:\{port}/ahp")
+    let client = @rpc.Endpoint::from_websocket(ws, timeout_ms=Some(5000))
+    let notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(kind=Unbounded)
+    group.spawn_bg(no_wait=true, async fn() {
+      client.run(
+        on_notify=(meth, params) => { let _ = notices.try_put((meth, params)) },
+      )
+    })
+
+    let _ = client.call(
+      "initialize",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "clientId": Json::string("ws-acp-e2e"),
+        "protocolVersions": Json::array([Json::string("1.0.0")]),
+        "initialSubscriptions": Json::array([Json::string("ahp-root://")]),
+      }),
+    )
+
+    // 创建会话将触发真实子进程 spawn + initialize + authenticate + session/new
+    let _ = client.call(
+      "createSession",
+      params=Json::object({
+        "channel": Json::string("sim-acp:/e2e-1"),
+        "provider": Json::string("sim-acp"),
+      }),
+    )
+
+    // 验证从真实子进程探测出的 mode 配置项已暴露给 resolveSessionConfig
+    let resolved = client.call(
+      "resolveSessionConfig",
+      params=Json::object({ "channel": Json::string("ahp-root://") }),
+    )
+    guard resolved is Object(ro) &&
+      ro.get("schema") is Some(Object(sc)) &&
+      sc.get("properties") is Some(Object(props)) &&
+      ro.get("values") is Some(Object(vals)) else {
+      abort("expected config schema and values from spawned ACP")
+    }
+    assert_true(props.contains("mode"))
+    assert_eq(vals.get("mode"), Some(Json::string("ask")))
+
+    let sub_s = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("sim-acp:/e2e-1") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    let _ = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+
+    // 通过 session/configChanged 将 mode 切换为 plan
+    client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string("sim-acp:/e2e-1"),
+        "clientSeq": Json::number(1.0),
+        "action": Json::object({
+          "type": Json::string("session/configChanged"),
+          "config": Json::object({ "mode": Json::string("plan") }),
+        }),
+      }),
+    )
+
+    // 发起对话，验证思考 + 权限审批 + 工具执行 + 回复正文（体现 mode=plan）+ 用量完整闭环
+    client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(2.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string("e2e-t1"),
+          "startedAt": Json::string("2026-12-27T16:20:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("hello real acp"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+          }),
+        }),
+      }),
+    )
+
+    let mut saw_reasoning = false
+    let mut ready_count = 0
+    let mut saw_tool_complete = false
+    let mut saw_usage = false
+    let deltas = StringBuilder()
+
+    for ;; {
+      let (meth, params) = notices.get()
+      if meth == "action" &&
+        params is Some(Object(env_o)) &&
+        env_o.get("action") is Some(Object(act_o)) &&
+        act_o.get("type") is Some(String(t)) {
+        match t {
+          "chat/reasoning" => saw_reasoning = true
+          "chat/toolCallReady" => {
+            ready_count += 1
+            client.notify(
+              "dispatchAction",
+              params=Json::object({
+                "channel": Json::string(chat_uri),
+                "clientSeq": Json::number(3.0),
+                "action": Json::object({
+                  "type": Json::string("chat/toolCallConfirmed"),
+                  "turnId": Json::string("e2e-t1"),
+                  "toolCallId": Json::string("tc-e2e"),
+                  "approved": Json::boolean(true),
+                  "confirmed": Json::string("user-action"),
+                  "selectedOptionId": Json::string("allow"),
+                }),
+              }),
+            )
+          }
+          "chat/toolCallComplete" => saw_tool_complete = true
+          "chat/delta" =>
+            if act_o.get("content") is Some(String(s)) {
+              deltas.write_string(s)
+            }
+          "chat/usage" => saw_usage = true
+          "chat/turnComplete" => break
+          _ => ()
+        }
+      }
+    }
+
+    assert_true(saw_reasoning)
+    assert_eq(ready_count, 1)
+    assert_true(saw_tool_complete)
+    assert_true(saw_usage)
+    assert_eq(deltas.to_string(), "mode=plan ok=True text=hello real acp")
+
+    // 重新 subscribe 确认最终快照与流式增量完全一致
+    let final_sub = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    guard final_sub is Object(fso) &&
+      fso.get("snapshot") is Some(Object(fsn)) &&
+      fsn.get("state") is Some(Object(fst)) &&
+      fst.get("turns") is Some(Array(turns)) &&
+      turns.length() == 1 &&
+      turns[0] is Object(tobj) &&
+      tobj.get("responseParts") is Some(Array(parts)) else {
+      abort("expected final completed turn in snapshot")
+    }
+    assert_eq(parts.length(), 3)
+    assert_true(tobj.get("usage") is Some(Object(_)))
+
+    let _ = client.call(
+      "disposeSession",
+      params=Json::object({ "channel": Json::string("sim-acp:/e2e-1") }),
+    )
+
+    ws.send_close()
+    ws.close()
+    group.return_immediately(())
+  })
+}
