@@ -1,115 +1,52 @@
 ///|
-/// 只读目录/路径探查接口（`resourceResolve` / `resourceList`），
-/// 供 VS Code Agents Window 远程工作区文件夹选择器浏览与校验路径。
+/// 只读工作区路径与文件访问接口（`resourceResolve` / `resourceList` / `resourceRead`），
+/// 供 VS Code Agents Window 远程工作区选择器浏览目录与读取文件。
 
 ///|
-fn hex_nibble(ch : Char) -> Int? {
-  if ch >= '0' && ch <= '9' {
-    Some(ch.to_int() - '0'.to_int())
-  } else if ch >= 'a' && ch <= 'f' {
-    Some(ch.to_int() - 'a'.to_int() + 10)
-  } else if ch >= 'A' && ch <= 'F' {
-    Some(ch.to_int() - 'A'.to_int() + 10)
+fn hex_nibble(b : Byte) -> Int? {
+  if b >= b'0' && b <= b'9' {
+    Some(b.to_int() - b'0'.to_int())
+  } else if b >= b'a' && b <= b'f' {
+    Some(b.to_int() - b'a'.to_int() + 10)
+  } else if b >= b'A' && b <= b'F' {
+    Some(b.to_int() - b'A'.to_int() + 10)
   } else {
     None
   }
 }
 
 ///|
-/// 将一段连续的 UTF-8 字节（0..255）解码为 Unicode 字符串，非法序列用 U+FFFD 兜底。
-fn decode_utf8_bytes(bytes : Array[Int], out : StringBuilder) -> Unit {
-  let len = bytes.length()
-  let mut i = 0
-  while i < len {
-    let b0 = bytes[i]
-    if b0 < 0x80 {
-      out.write_char(b0.unsafe_to_char())
-      i += 1
-    } else if (b0 & 0xE0) == 0xC0 && i + 1 < len {
-      let b1 = bytes[i + 1]
-      if (b1 & 0xC0) == 0x80 {
-        let cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F)
-        out.write_char(if cp >= 0x80 { cp.unsafe_to_char() } else { '\u{FFFD}' })
-        i += 2
-      } else {
-        out.write_char('\u{FFFD}')
-        i += 1
-      }
-    } else if (b0 & 0xF0) == 0xE0 && i + 2 < len {
-      let b1 = bytes[i + 1]
-      let b2 = bytes[i + 2]
-      if (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 {
-        let cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
-        let valid = cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)
-        out.write_char(if valid { cp.unsafe_to_char() } else { '\u{FFFD}' })
-        i += 3
-      } else {
-        out.write_char('\u{FFFD}')
-        i += 1
-      }
-    } else if (b0 & 0xF8) == 0xF0 && i + 3 < len {
-      let b1 = bytes[i + 1]
-      let b2 = bytes[i + 2]
-      let b3 = bytes[i + 3]
-      if (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80 {
-        let cp = ((b0 & 0x07) << 18) |
-          ((b1 & 0x3F) << 12) |
-          ((b2 & 0x3F) << 6) |
-          (b3 & 0x3F)
-        let valid = cp >= 0x10000 && cp <= 0x10FFFF
-        out.write_char(if valid { cp.unsafe_to_char() } else { '\u{FFFD}' })
-        i += 4
-      } else {
-        out.write_char('\u{FFFD}')
-        i += 1
-      }
-    } else {
-      out.write_char('\u{FFFD}')
-      i += 1
-    }
-  }
-}
-
-///|
-/// 解码 `file://` URI 中的百分号转义（同时支持 `%20` 空格与 `%E4%B8%AD%E6%96%87` 多字节 UTF-8 路径）。
+/// 解码 URI 路径中的百分号转义（如 `%20` → 空格、`%E4%B8%AD%E6%96%87` → `"中文"`）。
+/// 等价于 Rust 的 `percent_decode(raw.as_bytes()).decode_utf8_lossy()`：
+/// 先取 UTF-8 字节流，将 `%XX` 还原为原始字节后交给标准库 `@utf8.decode_lossy` 统一解码。
 fn percent_decode_path(raw : String) -> String {
-  let chars : Array[Char] = raw.to_array()
-  let out = StringBuilder()
-  let pending_bytes : Array[Int] = []
+  let src = @utf8.encode(raw)
+  let out : Array[Byte] = []
   let mut i = 0
-  while i < chars.length() {
-    if chars[i] == '%' && i + 2 < chars.length() {
-      match (hex_nibble(chars[i + 1]), hex_nibble(chars[i + 2])) {
-        (Some(hi), Some(lo)) => {
-          pending_bytes.push((hi << 4) | lo)
-          i += 3
-          continue
-        }
-        _ => ()
+  while i < src.length() {
+    if src[i] == b'%' && i + 2 < src.length() {
+      if hex_nibble(src[i + 1]) is Some(hi) &&
+        hex_nibble(src[i + 2]) is Some(lo) {
+        out.push(((hi << 4) | lo).to_byte())
+        i += 3
+        continue
       }
     }
-    if pending_bytes.length() > 0 {
-      decode_utf8_bytes(pending_bytes, out)
-      pending_bytes.clear()
-    }
-    out.write_char(chars[i])
+    out.push(src[i])
     i += 1
   }
-  if pending_bytes.length() > 0 {
-    decode_utf8_bytes(pending_bytes, out)
-  }
-  out.to_string()
+  @utf8.decode_lossy(Bytes::from_array(out))
 }
 
 ///|
 fn strip_query_and_fragment(raw : String) -> String {
-  let no_hash = match raw.find("#") {
+  let without_hash = match raw.find("#") {
     Some(idx) => raw[:idx].to_owned()
     None => raw
   }
-  match no_hash.find("?") {
-    Some(idx) => no_hash[:idx].to_owned()
-    None => no_hash
+  match without_hash.find("?") {
+    Some(idx) => without_hash[:idx].to_owned()
+    None => without_hash
   }
 }
 
@@ -123,24 +60,23 @@ fn require_file_uri_path(uri : String) -> String raise @moonjrpc.Failed {
     if rest.has_prefix("/") {
       rest
     } else {
-      match rest.find("/") {
-        Some(slash) => rest[slash:].to_owned()
-        None =>
-          @rpc.invalid_params_error("missing path in file:// URI: \{uri}")
+      guard rest.find("/") is Some(slash) else {
+        @rpc.invalid_params_error("missing path in file:// URI: \{uri}")
       }
+      rest[slash:].to_owned()
     }
   } else if uri.has_prefix("vscode-agent-host://") {
     let rest = strip_query_and_fragment(uri[20:].to_owned())
-    match rest.find("/") {
-      Some(slash) => rest[slash:].to_owned()
-      None =>
-        @rpc.invalid_params_error(
-          "missing path in vscode-agent-host:// URI: \{uri}",
-        )
+    guard rest.find("/") is Some(slash) else {
+      @rpc.invalid_params_error(
+        "missing path in vscode-agent-host:// URI: \{uri}",
+      )
     }
+    rest[slash:].to_owned()
   } else {
     @rpc.invalid_params_error("unsupported resource URI scheme: \{uri}")
   }
+
   let path = percent_decode_path(raw_path)
   if path.length() == 0 {
     @rpc.invalid_params_error("empty file path in URI: \{uri}")
@@ -162,6 +98,42 @@ fn timestamp_pair_to_iso(pair : (Int64, Int32)) -> String {
   let (secs, nanos) = pair
   let ms = secs * 1000L + (nanos / 1_000_000).to_int64()
   @ahp.format_iso8601_utc(ms)
+}
+
+///|
+/// 尝试读取文件的 `mtime` 与 `ctime` 并写入返回对象（读取失败时静默跳过，不阻断元数据探测）。
+async fn fill_stat_timestamps(
+  res : Map[String, Json],
+  path : String,
+  follow_symlinks : Bool,
+) -> Unit {
+  let mtime : (Int64, Int32)? = try {
+    Some(@fs.mtime(path, follow_symlink=follow_symlinks))
+  } catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      None
+    }
+  }
+  if mtime is Some(t) {
+    res["mtime"] = Json::string(timestamp_pair_to_iso(t))
+  }
+
+  let ctime : (Int64, Int32)? = try {
+    Some(@fs.ctime(path, follow_symlink=follow_symlinks))
+  } catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      None
+    }
+  }
+  if ctime is Some(t) {
+    res["ctime"] = Json::string(timestamp_pair_to_iso(t))
+  }
 }
 
 ///|
@@ -212,32 +184,7 @@ async fn AhpHost::handle_resource_resolve(
     }
     res["size"] = Json::number(size.to_double())
   }
-  let mtime : (Int64, Int32)? = try {
-    Some(@fs.mtime(path, follow_symlink=follow_symlinks))
-  } catch {
-    err => {
-      if @async.is_being_cancelled() {
-        raise err
-      }
-      None
-    }
-  }
-  if mtime is Some(t) {
-    res["mtime"] = Json::string(timestamp_pair_to_iso(t))
-  }
-  let ctime : (Int64, Int32)? = try {
-    Some(@fs.ctime(path, follow_symlink=follow_symlinks))
-  } catch {
-    err => {
-      if @async.is_being_cancelled() {
-        raise err
-      }
-      None
-    }
-  }
-  if ctime is Some(t) {
-    res["ctime"] = Json::string(timestamp_pair_to_iso(t))
-  }
+  fill_stat_timestamps(res, path, follow_symlinks)
   Json::object(res)
 }
 
@@ -313,16 +260,8 @@ fn encode_base64(bytes : Bytes) -> String {
     let triple = (b0 << 16) | (b1 << 8) | b2
     out.write_char(base64_alphabet[(triple >> 18) & 0x3F])
     out.write_char(base64_alphabet[(triple >> 12) & 0x3F])
-    if has_b1 {
-      out.write_char(base64_alphabet[(triple >> 6) & 0x3F])
-    } else {
-      out.write_char('=')
-    }
-    if has_b2 {
-      out.write_char(base64_alphabet[triple & 0x3F])
-    } else {
-      out.write_char('=')
-    }
+    out.write_char(if has_b1 { base64_alphabet[(triple >> 6) & 0x3F] } else { '=' })
+    out.write_char(if has_b2 { base64_alphabet[triple & 0x3F] } else { '=' })
     i += 3
   }
   out.to_string()
@@ -353,6 +292,38 @@ fn guess_content_type(path : String) -> String {
     "text/plain"
   } else {
     "application/octet-stream"
+  }
+}
+
+///|
+/// 按客户端请求的编码（或自动探测 UTF-8 / Base64）解码文件字节流。
+fn decode_resource_bytes(
+  bytes : Bytes,
+  requested_encoding : String?,
+  uri : String,
+) -> (String, String) raise @moonjrpc.Failed {
+  match requested_encoding {
+    Some("base64") => ("base64", encode_base64(bytes))
+    Some("utf-8") => {
+      let text = @utf8.decode(bytes) catch {
+        _ =>
+          @rpc.invalid_params_error(
+            "resource is not valid UTF-8; use base64 encoding: \{uri}",
+          )
+      }
+      ("utf-8", text)
+    }
+    _ => {
+      let as_utf8 : String? = try {
+        Some(@utf8.decode(bytes))
+      } catch {
+        _ => None
+      }
+      match as_utf8 {
+        Some(text) => ("utf-8", text)
+        None => ("base64", encode_base64(bytes))
+      }
+    }
   }
 }
 
@@ -414,39 +385,11 @@ async fn AhpHost::handle_resource_read(
       @rpc.permission_denied_error("cannot read resource: \{uri}")
     }
   }
-  let bytes = raw.binary()
-  let (encoding, data) : (String, String) = match requested_encoding {
-    Some("base64") => ("base64", encode_base64(bytes))
-    Some("utf-8") => {
-      let text = raw.text() catch {
-        err => {
-          if @async.is_being_cancelled() {
-            raise err
-          }
-          @rpc.invalid_params_error(
-            "resource is not valid UTF-8; use base64 encoding: \{uri}",
-          )
-        }
-      }
-      ("utf-8", text)
-    }
-    _ => {
-      let as_utf8 : String? = try {
-        Some(raw.text())
-      } catch {
-        err => {
-          if @async.is_being_cancelled() {
-            raise err
-          }
-          None
-        }
-      }
-      match as_utf8 {
-        Some(text) => ("utf-8", text)
-        None => ("base64", encode_base64(bytes))
-      }
-    }
-  }
+  let (encoding, data) = decode_resource_bytes(
+    raw.binary(),
+    requested_encoding,
+    uri,
+  )
   Json::object({
     "data": Json::string(data),
     "encoding": Json::string(encoding),
