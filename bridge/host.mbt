@@ -29,7 +29,7 @@ priv struct SessionRecord {
   resource : String
   created_at : String
   mut modified_at : String
-  state : @ahp.SessionState
+  mut state : @ahp.SessionState
 }
 
 ///|
@@ -37,7 +37,7 @@ priv struct SessionRecord {
 priv struct ChatRecord {
   resource : String
   session_resource : String
-  state : @ahp.ChatState
+  mut state : @ahp.ChatState
   mut acp_session : AcpChatSession?
 }
 
@@ -46,7 +46,7 @@ priv struct ChatRecord {
 pub struct AhpHost {
   priv mut server_seq : Int64
   priv server_info : @ahp.ServerInfo
-  priv root_state : @ahp.RootState
+  priv mut root_state : @ahp.RootState
   priv default_directory : String?
   priv path_style : String?
   priv backend : BackendConfig
@@ -286,6 +286,25 @@ async fn AhpHost::broadcast_action(
     rejection_reason,
   }
   self.broadcast(channel, "action", envelope.to_json())
+}
+
+///|
+/// 通过纯 Reducer 将动作应用到对应频道状态树，并广播带单调 `serverSeq` 的 `ActionEnvelope`。
+/// 保证「实时广播流」与「随时重新 subscribe 拉取的快照」完全一致。
+async fn AhpHost::apply_and_broadcast_action(
+  self : AhpHost,
+  channel : String,
+  action : Json,
+  origin? : @ahp.ActionOrigin,
+) -> Unit {
+  if channel == @ahp.root_channel {
+    self.root_state = @ahp.reduce_root(self.root_state, action)
+  } else if self.sessions.get(channel) is Some(session) {
+    session.state = @ahp.reduce_session(session.state, action)
+  } else if self.chats.get(channel) is Some(chat) {
+    chat.state = @ahp.reduce_chat(chat.state, action)
+  }
+  self.broadcast_action(channel, action, origin?)
 }
 
 ///|

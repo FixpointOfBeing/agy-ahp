@@ -12,12 +12,15 @@ priv struct PendingPermission {
 priv struct AcpChatSession {
   client : @acp.AcpClient
   acp_session_id : String
-  mut markdown_part : @ahp.MarkdownPart?
-  mut reasoning_part : @ahp.ReasoningPart?
+  mut markdown_part_id : String?
+  mut reasoning_part_id : String?
   model_config_id : String?
   mut current_model_id : String?
   tool_titles : Map[String, String]
+  tool_inputs : Map[String, String]
   started_tools : Set[String]
+  // 已进入 running 态的工具调用 ID（避免在 pending 抢发或在 toolCallConfirmed 后重复发 toolCallReady）
+  running_tools : Set[String]
   pending_permissions : Map[String, PendingPermission]
 }
 
@@ -115,23 +118,26 @@ async fn AhpHost::sync_models_from_acp(
   }
 
   if discovered.length() > 0 {
-    for i = 0; i < self.root_state.agents.length(); i = i + 1 {
-      let agent = self.root_state.agents[i]
-      if agent.provider == provider {
-        if agent.models != discovered {
-          self.root_state.agents[i] = @ahp.AgentInfo::{
-            provider: agent.provider,
-            display_name: agent.display_name,
-            description: agent.description,
-            models: discovered,
-          }
-          self.broadcast_action(
-            @ahp.root_channel,
-            @ahp.action_root_agents_changed(self.root_state.agents),
-          )
+    let next_agents = self.root_state.agents.copy()
+    let mut changed = false
+    for i = 0; i < next_agents.length(); i = i + 1 {
+      let agent = next_agents[i]
+      if agent.provider == provider && agent.models != discovered {
+        next_agents[i] = @ahp.AgentInfo::{
+          provider: agent.provider,
+          display_name: agent.display_name,
+          description: agent.description,
+          models: discovered,
         }
+        changed = true
         break
       }
+    }
+    if changed {
+      self.apply_and_broadcast_action(
+        @ahp.root_channel,
+        @ahp.action_root_agents_changed(next_agents),
+      )
     }
   }
   (model_config_id, current_model_id)
@@ -265,12 +271,14 @@ async fn AhpHost::start_acp_session(
   let acp_sess = AcpChatSession::{
     client,
     acp_session_id: sess_res.session_id,
-    markdown_part: None,
-    reasoning_part: None,
+    markdown_part_id: None,
+    reasoning_part_id: None,
     model_config_id,
     current_model_id,
     tool_titles: {},
+    tool_inputs: {},
     started_tools: Set([]),
+    running_tools: Set([]),
     pending_permissions: {},
   }
   chat.acp_session = Some(acp_sess)
@@ -309,7 +317,28 @@ async fn AhpHost::route_acp_permission(
 }
 
 ///|
-/// 将单条 ACP `session/update` 实时翻译并广播为对应的 AHP `chat/*` 动作。
+/// 确保工具调用已通过 `chat/toolCallStart` 注册（幂等）。
+async fn AhpHost::ensure_tool_started(
+  self : AhpHost,
+  chat_uri : String,
+  acp_sess : AcpChatSession,
+  turn_id : String,
+  tool_call_id : String,
+  tool_name : String,
+  title : String,
+) -> Unit {
+  if acp_sess.started_tools.contains(tool_call_id) {
+    return
+  }
+  acp_sess.started_tools.insert(tool_call_id)
+  self.apply_and_broadcast_action(
+    chat_uri,
+    @ahp.action_chat_tool_call_start(turn_id, tool_call_id, tool_name, title),
+  )
+}
+
+///|
+/// 将单条 ACP `session/update` 通过纯 Reducer 同步更新内存状态树并实时广播到 AHP。
 async fn AhpHost::handle_acp_update(
   self : AhpHost,
   chat_uri : String,
@@ -321,8 +350,8 @@ async fn AhpHost::handle_acp_update(
   if note.update is @acp.SessionUpdate::SessionInfoUpdate(Some(title)) {
     chat.state.title = title
     if self.sessions.get(chat.session_resource) is Some(session) {
-      session.state.title = title
-      self.broadcast_action(
+      session.modified_at = now_iso()
+      self.apply_and_broadcast_action(
         session.resource,
         @ahp.action_session_title_changed(title),
       )
@@ -336,93 +365,94 @@ async fn AhpHost::handle_acp_update(
 
   match note.update {
     AgentMessageChunk(text) => {
-      acp_sess.reasoning_part = None
-      let part = match acp_sess.markdown_part {
+      acp_sess.reasoning_part_id = None
+      let part_id = match acp_sess.markdown_part_id {
         Some(existing) => existing
         None => {
-          let part_id = "part-\{self.next_part_seq}"
+          let created_id = "part-\{self.next_part_seq}"
           self.next_part_seq += 1
-          let created = @ahp.MarkdownPart::{ id: part_id, content: "" }
-          acp_sess.markdown_part = Some(created)
-          active.response_parts.push(@ahp.ResponsePart::Markdown(created))
-          self.broadcast_action(
+          acp_sess.markdown_part_id = Some(created_id)
+          self.apply_and_broadcast_action(
             chat_uri,
             @ahp.action_chat_response_part(
               turn_id,
-              @ahp.ResponsePart::Markdown(created),
+              @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+                id: created_id,
+                content: "",
+              }),
             ),
           )
-          created
+          created_id
         }
       }
-      part.content = part.content + text
-      self.broadcast_action(
+      self.apply_and_broadcast_action(
         chat_uri,
-        @ahp.action_chat_delta(turn_id, part.id, text),
+        @ahp.action_chat_delta(turn_id, part_id, text),
       )
     }
     AgentThoughtChunk(text) => {
-      acp_sess.markdown_part = None
-      let part = match acp_sess.reasoning_part {
+      acp_sess.markdown_part_id = None
+      let part_id = match acp_sess.reasoning_part_id {
         Some(existing) => existing
         None => {
-          let part_id = "thought-\{self.next_part_seq}"
+          let created_id = "thought-\{self.next_part_seq}"
           self.next_part_seq += 1
-          let created = @ahp.ReasoningPart::{ id: part_id, content: "" }
-          acp_sess.reasoning_part = Some(created)
-          active.response_parts.push(@ahp.ResponsePart::Reasoning(created))
-          self.broadcast_action(
+          acp_sess.reasoning_part_id = Some(created_id)
+          self.apply_and_broadcast_action(
             chat_uri,
             @ahp.action_chat_response_part(
               turn_id,
-              @ahp.ResponsePart::Reasoning(created),
+              @ahp.ResponsePart::Reasoning(@ahp.ReasoningPart::{
+                id: created_id,
+                content: "",
+              }),
             ),
           )
-          created
+          created_id
         }
       }
-      part.content = part.content + text
-      self.broadcast_action(
+      self.apply_and_broadcast_action(
         chat_uri,
-        @ahp.action_chat_reasoning(turn_id, part.id, text),
+        @ahp.action_chat_reasoning(turn_id, part_id, text),
       )
     }
     ToolCall(ev) => {
-      acp_sess.markdown_part = None
-      acp_sess.reasoning_part = None
+      acp_sess.markdown_part_id = None
+      acp_sess.reasoning_part_id = None
       let title = ev.title.unwrap_or(ev.tool_call_id)
       acp_sess.tool_titles[ev.tool_call_id] = title
-      if !acp_sess.started_tools.contains(ev.tool_call_id) {
-        acp_sess.started_tools.insert(ev.tool_call_id)
-        self.broadcast_action(
-          chat_uri,
-          @ahp.action_chat_tool_call_start(
-            turn_id,
-            ev.tool_call_id,
-            ev.tool_name.unwrap_or(ev.tool_call_id),
-            title,
-          ),
-        )
+      if format_tool_json(ev.raw_input) is Some(inp) {
+        acp_sess.tool_inputs[ev.tool_call_id] = inp
       }
-      let tool_input = format_tool_json(ev.raw_input)
-      if ev.status == Some("in_progress") ||
+      self.ensure_tool_started(
+        chat_uri,
+        acp_sess,
+        turn_id,
+        ev.tool_call_id,
+        ev.tool_name.unwrap_or(ev.tool_call_id),
+        title,
+      )
+      // 注意：status == "pending" 时可能紧随 session/request_permission，绝不抢发 confirmed="not-needed"
+      let is_executing_or_done = ev.status == Some("in_progress") ||
         ev.status == Some("completed") ||
-        ev.status == Some("failed") ||
-        tool_input is Some(_) {
-        self.broadcast_action(
+        ev.status == Some("failed")
+      if is_executing_or_done && !acp_sess.running_tools.contains(ev.tool_call_id) {
+        acp_sess.running_tools.insert(ev.tool_call_id)
+        self.apply_and_broadcast_action(
           chat_uri,
           @ahp.action_chat_tool_call_ready(
             turn_id,
             ev.tool_call_id,
             title,
-            tool_input?,
+            tool_input?=acp_sess.tool_inputs.get(ev.tool_call_id),
             confirmed="not-needed",
           ),
         )
       }
       if ev.status == Some("completed") || ev.status == Some("failed") {
+        acp_sess.running_tools.remove(ev.tool_call_id)
         let ok = ev.status == Some("completed")
-        self.broadcast_action(
+        self.apply_and_broadcast_action(
           chat_uri,
           @ahp.action_chat_tool_call_complete(
             turn_id,
@@ -438,36 +468,38 @@ async fn AhpHost::handle_acp_update(
       if ev.title is Some(t) {
         acp_sess.tool_titles[ev.tool_call_id] = t
       }
+      if format_tool_json(ev.raw_input) is Some(inp) {
+        acp_sess.tool_inputs[ev.tool_call_id] = inp
+      }
       let title = acp_sess.tool_titles
         .get(ev.tool_call_id)
         .unwrap_or(ev.tool_call_id)
-      if !acp_sess.started_tools.contains(ev.tool_call_id) {
-        acp_sess.started_tools.insert(ev.tool_call_id)
-        self.broadcast_action(
-          chat_uri,
-          @ahp.action_chat_tool_call_start(
-            turn_id,
-            ev.tool_call_id,
-            ev.tool_name.unwrap_or(ev.tool_call_id),
-            title,
-          ),
-        )
-      }
-      let tool_input = format_tool_json(ev.raw_input)
-      if ev.status == Some("in_progress") {
-        self.broadcast_action(
+      self.ensure_tool_started(
+        chat_uri,
+        acp_sess,
+        turn_id,
+        ev.tool_call_id,
+        ev.tool_name.unwrap_or(ev.tool_call_id),
+        title,
+      )
+      // 仅对尚未进入 running 态的工具发 toolCallReady，避免用户审批通过后再重复发一次
+      if ev.status == Some("in_progress") &&
+        !acp_sess.running_tools.contains(ev.tool_call_id) {
+        acp_sess.running_tools.insert(ev.tool_call_id)
+        self.apply_and_broadcast_action(
           chat_uri,
           @ahp.action_chat_tool_call_ready(
             turn_id,
             ev.tool_call_id,
             title,
-            tool_input?,
+            tool_input?=acp_sess.tool_inputs.get(ev.tool_call_id),
             confirmed="not-needed",
           ),
         )
       } else if ev.status == Some("completed") || ev.status == Some("failed") {
+        acp_sess.running_tools.remove(ev.tool_call_id)
         let ok = ev.status == Some("completed")
-        self.broadcast_action(
+        self.apply_and_broadcast_action(
           chat_uri,
           @ahp.action_chat_tool_call_complete(
             turn_id,
@@ -480,7 +512,7 @@ async fn AhpHost::handle_acp_update(
       }
     }
     UsageUpdate(u) =>
-      self.broadcast_action(
+      self.apply_and_broadcast_action(
         chat_uri,
         @ahp.action_chat_usage(
           turn_id,
@@ -507,22 +539,21 @@ async fn AhpHost::handle_acp_permission(
     return @acp.PermissionOutcome::Cancelled
   }
   let turn_id = active.id
-  acp_sess.markdown_part = None
-  acp_sess.reasoning_part = None
+  acp_sess.markdown_part_id = None
+  acp_sess.reasoning_part_id = None
   acp_sess.tool_titles[req.tool_call_id] = req.title
-
-  if !acp_sess.started_tools.contains(req.tool_call_id) {
-    acp_sess.started_tools.insert(req.tool_call_id)
-    self.broadcast_action(
-      chat_uri,
-      @ahp.action_chat_tool_call_start(
-        turn_id,
-        req.tool_call_id,
-        req.tool_name.unwrap_or(req.tool_call_id),
-        req.title,
-      ),
-    )
+  if format_tool_json(req.raw_input) is Some(inp) {
+    acp_sess.tool_inputs[req.tool_call_id] = inp
   }
+
+  self.ensure_tool_started(
+    chat_uri,
+    acp_sess,
+    turn_id,
+    req.tool_call_id,
+    req.tool_name.unwrap_or(req.tool_call_id),
+    req.title,
+  )
 
   let ahp_options : Array[Json] = req.options.map(opt => {
     let kind = if opt.kind.has_prefix("allow") { "approve" } else { "deny" }
@@ -532,20 +563,16 @@ async fn AhpHost::handle_acp_permission(
       "kind": Json::string(kind),
     })
   })
-  self.broadcast_action(
+  // 通过纯 Reducer 进入 pending-confirmation，自动将 chat.state.status 更新为 InputNeeded (24)
+  self.apply_and_broadcast_action(
     chat_uri,
     @ahp.action_chat_tool_call_ready(
       turn_id,
       req.tool_call_id,
       req.title,
-      tool_input?=format_tool_json(req.raw_input),
+      tool_input?=acp_sess.tool_inputs.get(req.tool_call_id),
       options=ahp_options,
     ),
-  )
-
-  chat.state.status = @ahp.with_activity_status(
-    chat.state.status,
-    @ahp.status_input_needed,
   )
   self.sync_chat_summary(chat)
 
@@ -623,11 +650,11 @@ async fn AhpHost::handle_tool_call_confirmed(
   }
 
   acp_sess.pending_permissions.remove(tool_call_id)
-  chat.state.status = @ahp.with_activity_status(
-    chat.state.status,
-    @ahp.status_in_progress,
-  )
-  self.broadcast_action(chat.resource, raw_action, origin~)
+  if approved {
+    // 标记已进入 running 态，避免 ACP 随后推 in_progress 时重复发 toolCallReady
+    acp_sess.running_tools.insert(tool_call_id)
+  }
+  self.apply_and_broadcast_action(chat.resource, raw_action, origin~)
   self.sync_chat_summary(chat)
 
   let outcome = match selected_id {
@@ -638,7 +665,7 @@ async fn AhpHost::handle_tool_call_confirmed(
 }
 
 ///|
-/// 通过真实 ACP v1 会话执行一轮对话，并将流式结果、取消或错误映射回 AHP。
+/// 通过真实 ACP v1 会话执行一轮对话，并将流式结果、取消或错误通过纯 Reducer 映射回 AHP。
 async fn AhpHost::run_acp_prompt(
   self : AhpHost,
   chat_uri : String,
@@ -648,8 +675,8 @@ async fn AhpHost::run_acp_prompt(
   requested_model : String?,
   started_ms : Int64,
 ) -> Unit {
-  acp_sess.markdown_part = None
-  acp_sess.reasoning_part = None
+  acp_sess.markdown_part_id = None
+  acp_sess.reasoning_part_id = None
 
   // 仅当用户显式选择了与当前不同的模型时才发切换请求，避免首轮多一次多余 RTT
   if requested_model is Some(model_id) &&
@@ -708,38 +735,27 @@ async fn AhpHost::run_acp_prompt(
     }
   }
 
-  acp_sess.markdown_part = None
-  acp_sess.reasoning_part = None
+  acp_sess.markdown_part_id = None
+  acp_sess.reasoning_part_id = None
 
   if !self.is_turn_active(chat_uri, turn_id) {
     return
   }
   let elapsed = now_ms() - started_ms
-  let duration = if elapsed < 0 { 0L } else { elapsed }
+  let duration = if elapsed < 0L { 0L } else { elapsed }
   guard self.chats.get(chat_uri) is Some(chat) else { return }
+  chat.state.modified_at = now_iso()
 
   match prompt_result {
     Ok(stop_reason) =>
       if stop_reason == "cancelled" {
-        if finalize_active_turn(
-            chat,
-            turn_id,
-            @ahp.TurnState::Cancelled,
-            duration,
-          ) {
-          self.broadcast_action(
-            chat_uri,
-            @ahp.action_chat_turn_cancelled(turn_id, duration),
-          )
-          self.sync_chat_summary(chat)
-        }
-      } else if finalize_active_turn(
-          chat,
-          turn_id,
-          @ahp.TurnState::Complete,
-          duration,
-        ) {
-        self.broadcast_action(
+        self.apply_and_broadcast_action(
+          chat_uri,
+          @ahp.action_chat_turn_cancelled(turn_id, duration),
+        )
+        self.sync_chat_summary(chat)
+      } else {
+        self.apply_and_broadcast_action(
           chat_uri,
           @ahp.action_chat_turn_complete(turn_id, duration),
         )
@@ -747,17 +763,11 @@ async fn AhpHost::run_acp_prompt(
       }
     Err(err) => {
       let msg = "\{err}"
-      if finalize_active_turn(chat, turn_id, @ahp.TurnState::Error, duration) {
-        chat.state.status = @ahp.with_activity_status(
-          chat.state.status,
-          @ahp.status_error,
-        )
-        self.broadcast_action(
-          chat_uri,
-          @ahp.action_chat_error(turn_id, duration, "acp_error", msg),
-        )
-        self.sync_chat_summary(chat)
-      }
+      self.apply_and_broadcast_action(
+        chat_uri,
+        @ahp.action_chat_error(turn_id, duration, "acp_error", msg),
+      )
+      self.sync_chat_summary(chat)
     }
   }
 }

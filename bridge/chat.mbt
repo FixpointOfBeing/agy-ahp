@@ -41,35 +41,6 @@ fn AhpHost::is_turn_active(
 }
 
 ///|
-/// 结束当前 `activeTurn` 并归档进 `turns`，重置状态为 `Idle`。
-fn finalize_active_turn(
-  chat : ChatRecord,
-  turn_id : String,
-  turn_state : @ahp.TurnState,
-  duration : Int64,
-) -> Bool {
-  guard chat.state.active_turn is Some(active) && active.id == turn_id else {
-    return false
-  }
-  let completed = @ahp.CompletedTurn::{
-    id: active.id,
-    started_at: active.started_at,
-    duration: if duration < 0 { 0L } else { duration },
-    message: active.message,
-    response_parts: active.response_parts,
-    state: turn_state,
-  }
-  chat.state.turns.push(completed)
-  chat.state.active_turn = None
-  chat.state.status = @ahp.with_activity_status(
-    chat.state.status,
-    @ahp.status_idle,
-  )
-  chat.state.modified_at = now_iso()
-  true
-}
-
-///|
 /// 从 `message.model.id` 中提取用户选择的模型 ID（若未指定则返回 `None`）。
 fn extract_requested_model(msg_obj : Map[String, Json]) -> String? {
   match msg_obj.get("model") {
@@ -83,7 +54,7 @@ fn extract_requested_model(msg_obj : Map[String, Json]) -> String? {
 }
 
 ///|
-/// 处理 `chat/turnStarted`：校验参数、写入 `activeTurn`、广播接受信封并启动 Mock 或真实 ACP 回复。
+/// 处理 `chat/turnStarted`：校验参数、通过纯 Reducer 写入 `activeTurn`、广播接受信封并启动后端执行。
 async fn AhpHost::handle_chat_turn_started(
   self : AhpHost,
   conn_group : @async.TaskGroup[Unit],
@@ -112,7 +83,7 @@ async fn AhpHost::handle_chat_turn_started(
     )
     return
   }
-  guard action_obj.get("message") is Some(Object(msg_obj) as msg_json) else {
+  guard action_obj.get("message") is Some(Object(msg_obj)) else {
     self.broadcast_action(
       chat.resource,
       raw_action,
@@ -140,29 +111,16 @@ async fn AhpHost::handle_chat_turn_started(
     return
   }
 
-  chat.state.active_turn = Some(@ahp.ActiveTurn::{
-    id: turn_id,
-    started_at,
-    message: msg_json,
-    response_parts: [],
-  })
-  chat.state.status = @ahp.with_status_flag(
-    @ahp.with_activity_status(chat.state.status, @ahp.status_in_progress),
-    @ahp.status_is_read,
-    false,
-  )
-  chat.state.modified_at = started_at
-
   // 首个 Turn 时用用户问题前 36 字作为会话/对话标题，方便侧边栏识别
-  if chat.state.turns.length() == 0 {
+  let is_first_turn = chat.state.turns.length() == 0
+  self.apply_and_broadcast_action(chat.resource, raw_action, origin~)
+  if is_first_turn {
     let short_title = derive_short_title(user_text)
     chat.state.title = short_title
     if self.sessions.get(chat.session_resource) is Some(session) {
       session.state.title = short_title
     }
   }
-
-  self.broadcast_action(chat.resource, raw_action, origin~)
   self.sync_chat_summary(chat)
 
   let started_ms = now_ms()
@@ -213,11 +171,7 @@ async fn AhpHost::handle_chat_turn_cancelled(
     )
     return
   }
-  let duration : Int64 = match action_obj.get("duration") {
-    Some(Number(d, ..)) => d.to_int64()
-    _ => 0L
-  }
-  if !finalize_active_turn(chat, turn_id, @ahp.TurnState::Cancelled, duration) {
+  if !self.is_turn_active(chat.resource, turn_id) {
     self.broadcast_action(
       chat.resource,
       raw_action,
@@ -226,7 +180,8 @@ async fn AhpHost::handle_chat_turn_cancelled(
     )
     return
   }
-  self.broadcast_action(chat.resource, raw_action, origin~)
+  chat.state.modified_at = now_iso()
+  self.apply_and_broadcast_action(chat.resource, raw_action, origin~)
   self.sync_chat_summary(chat)
 
   if chat.acp_session is Some(acp_sess) {
@@ -260,7 +215,7 @@ async fn AhpHost::handle_dispatch_action(
   if channel == @ahp.root_channel {
     match action_type {
       "root/configChanged" =>
-        self.broadcast_action(channel, raw_action, origin~)
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
       _ =>
         self.broadcast_action(
           channel,
@@ -274,37 +229,14 @@ async fn AhpHost::handle_dispatch_action(
 
   if self.sessions.get(channel) is Some(session) {
     match action_type {
-      "session/activeClientSet" => {
-        if action_obj.get("activeClient") is Some(Object(_) as active_client) {
-          session.state.active_clients.clear()
-          session.state.active_clients.push(active_client)
-        }
-        self.broadcast_action(channel, raw_action, origin~)
-      }
-      "session/isReadChanged" => {
-        if action_obj.get("isRead") is Some(True) {
-          session.state.status = @ahp.with_status_flag(
-            session.state.status,
-            @ahp.status_is_read,
-            true,
-          )
-        } else if action_obj.get("isRead") is Some(False) {
-          session.state.status = @ahp.with_status_flag(
-            session.state.status,
-            @ahp.status_is_read,
-            false,
-          )
-        }
-        self.broadcast_action(channel, raw_action, origin~)
-      }
-      "session/configChanged" =>
-        self.broadcast_action(channel, raw_action, origin~)
+      "session/activeClientSet"
+      | "session/isReadChanged"
+      | "session/isArchivedChanged"
+      | "session/configChanged" =>
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
       "session/titleChanged" => {
-        if action_obj.get("title") is Some(String(title)) {
-          session.state.title = title
-          session.modified_at = now_iso()
-        }
-        self.broadcast_action(channel, raw_action, origin~)
+        session.modified_at = now_iso()
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
         self.broadcast(
           @ahp.root_channel,
           "root/sessionSummaryChanged",
@@ -342,20 +274,7 @@ async fn AhpHost::handle_dispatch_action(
       "chat/draftChanged" =>
         self.broadcast_action(channel, raw_action, origin~)
       "chat/isReadChanged" => {
-        if action_obj.get("isRead") is Some(True) {
-          chat.state.status = @ahp.with_status_flag(
-            chat.state.status,
-            @ahp.status_is_read,
-            true,
-          )
-        } else if action_obj.get("isRead") is Some(False) {
-          chat.state.status = @ahp.with_status_flag(
-            chat.state.status,
-            @ahp.status_is_read,
-            false,
-          )
-        }
-        self.broadcast_action(channel, raw_action, origin~)
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
         self.sync_chat_summary(chat)
       }
       _ =>

@@ -36,7 +36,7 @@ pub fn AhpHost::new_mock(
 }
 
 ///|
-/// 模拟流式回复：依次发出 `chat/responsePart` → 多段 `chat/delta` → `chat/turnComplete`。
+/// 模拟流式回复：依次通过纯 Reducer 发出 `chat/responsePart` → 多段 `chat/delta` → `chat/turnComplete`。
 async fn AhpHost::stream_mock_reply(
   self : AhpHost,
   chat_uri : String,
@@ -51,16 +51,13 @@ async fn AhpHost::stream_mock_reply(
 
   let part_id = "part-\{self.next_part_seq}"
   self.next_part_seq += 1
-  let part = @ahp.MarkdownPart::{ id: part_id, content: "" }
-
-  guard self.chats.get(chat_uri) is Some(chat) else { return }
-  guard chat.state.active_turn is Some(active) && active.id == turn_id else {
-    return
-  }
-  active.response_parts.push(@ahp.ResponsePart::Markdown(part))
-  self.broadcast_action(
+  let part = @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+    id: part_id,
+    content: "",
+  })
+  self.apply_and_broadcast_action(
     chat_uri,
-    @ahp.action_chat_response_part(turn_id, @ahp.ResponsePart::Markdown(part)),
+    @ahp.action_chat_response_part(turn_id, part),
   )
 
   let chunks : Array[String] = [
@@ -77,8 +74,7 @@ async fn AhpHost::stream_mock_reply(
     if !self.is_turn_active(chat_uri, turn_id) {
       return
     }
-    part.content = part.content + chunk
-    self.broadcast_action(
+    self.apply_and_broadcast_action(
       chat_uri,
       @ahp.action_chat_delta(turn_id, part_id, chunk),
     )
@@ -88,18 +84,12 @@ async fn AhpHost::stream_mock_reply(
     return
   }
   let elapsed = now_ms() - started_ms
-  let duration = if elapsed < 0 { 0L } else { elapsed }
+  let duration = if elapsed < 0L { 0L } else { elapsed }
   guard self.chats.get(chat_uri) is Some(latest_chat) else { return }
-  if finalize_active_turn(
-      latest_chat,
-      turn_id,
-      @ahp.TurnState::Complete,
-      duration,
-    ) {
-    self.broadcast_action(
-      chat_uri,
-      @ahp.action_chat_turn_complete(turn_id, duration),
-    )
-    self.sync_chat_summary(latest_chat)
-  }
+  latest_chat.state.modified_at = now_iso()
+  self.apply_and_broadcast_action(
+    chat_uri,
+    @ahp.action_chat_turn_complete(turn_id, duration),
+  )
+  self.sync_chat_summary(latest_chat)
 }

@@ -200,11 +200,10 @@ async fn AhpHost::handle_create_session(
 
   self.sessions[resource] = session_record
   self.chats[chat_resource] = chat_record
-  self.root_state.active_sessions = self.sessions.length()
 
-  self.broadcast_action(
+  self.apply_and_broadcast_action(
     @ahp.root_channel,
-    @ahp.action_root_active_sessions_changed(self.root_state.active_sessions),
+    @ahp.action_root_active_sessions_changed(self.sessions.length()),
   )
   self.broadcast(
     @ahp.root_channel,
@@ -236,11 +235,10 @@ async fn AhpHost::handle_dispose_session(
     self.chats.remove(chat_summary.resource)
   }
   self.sessions.remove(resource)
-  self.root_state.active_sessions = self.sessions.length()
 
-  self.broadcast_action(
+  self.apply_and_broadcast_action(
     @ahp.root_channel,
-    @ahp.action_root_active_sessions_changed(self.root_state.active_sessions),
+    @ahp.action_root_active_sessions_changed(self.sessions.length()),
   )
   self.broadcast(
     @ahp.root_channel,
