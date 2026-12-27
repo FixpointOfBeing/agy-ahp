@@ -66,6 +66,21 @@ fn AhpHost::handle_list_sessions(
 }
 
 ///|
+/// 校验会话频道 URI：VS Code 可能使用 `ahp-session:/<uuid>` 或 `<provider>:/<uuid>` 等方案，
+/// 只要是合法 URI 且不与保留频道方案冲突即可接受。
+fn validate_session_uri(uri : String) -> Unit raise @moonjrpc.Failed {
+  guard uri.find(":") is Some(colon_idx) && colon_idx > 0 else {
+    @rpc.invalid_params_error("session channel must be a valid URI: \{uri}")
+  }
+  if uri == @ahp.root_channel ||
+    uri.has_prefix("ahp-chat:") ||
+    uri.has_prefix("ahp-terminal:") ||
+    uri.has_prefix("agenthost-terminal:") {
+    @rpc.invalid_params_error("session channel uses a reserved URI scheme: \{uri}")
+  }
+}
+
+///|
 /// 处理 `createSession`：创建会话与默认 `ahp-chat:` 频道；若是 ACP 后端则按需启动子进程并刷新模型列表。
 async fn AhpHost::handle_create_session(
   self : AhpHost,
@@ -74,9 +89,7 @@ async fn AhpHost::handle_create_session(
 ) -> Json {
   let obj = require_object(params, "createSession")
   let resource = require_string(obj, "channel")
-  if !resource.has_prefix("ahp-session:") {
-    @rpc.invalid_params_error("session channel must start with 'ahp-session:'")
-  }
+  validate_session_uri(resource)
   if self.sessions.contains(resource) {
     @rpc.rpc_error(
       @rpc.session_already_exists,

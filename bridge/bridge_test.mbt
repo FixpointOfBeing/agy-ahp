@@ -586,3 +586,30 @@ async test "resourceResolve and resourceList inspect local directories and rejec
     assert_eq(missing.code, @rpc.not_found)
   })
 }
+
+///|
+async test "createSession accepts provider-scheme session URIs and rejects reserved schemes" {
+  with_mock_host(async fn(client) {
+    let _ = do_initialize(client, initial_subscriptions=[])
+
+    // VS Code 某些版本会传 <provider>:/<uuid>（如 antigravity:/...）作为会话 URI
+    let ok = client.call(
+      "createSession",
+      params=Json::object({
+        "channel": Json::string("antigravity:/sess-provider-uri"),
+        "provider": Json::string("antigravity"),
+      }),
+    )
+    assert_eq(ok, Json::null())
+
+    // 保留频道方案（ahp-chat: / ahp-root://）应被拒绝
+    let bad = expect_failure(
+      client,
+      "createSession",
+      params=Json::object({
+        "channel": Json::string("ahp-chat:/not-a-session"),
+      }),
+    )
+    assert_eq(bad.code, @rpc.invalid_params)
+  })
+}
