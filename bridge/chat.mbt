@@ -70,78 +70,23 @@ fn finalize_active_turn(
 }
 
 ///|
-/// M2 模拟流式回复：依次发出 `chat/responsePart` → 多段 `chat/delta` → `chat/turnComplete`。
-async fn AhpHost::stream_mock_reply(
-  self : AhpHost,
-  chat_uri : String,
-  turn_id : String,
-  user_text : String,
-  started_ms : Int64,
-) -> Unit {
-  if !self.is_turn_active(chat_uri, turn_id) {
-    return
-  }
-
-  let part_id = "part-\{self.next_part_seq}"
-  self.next_part_seq += 1
-  let part = @ahp.MarkdownPart::{ id: part_id, content: "" }
-
-  guard self.chats.get(chat_uri) is Some(chat) else { return }
-  guard chat.state.active_turn is Some(active) && active.id == turn_id else {
-    return
-  }
-  active.response_parts.push(part)
-  self.broadcast_action(
-    chat_uri,
-    @ahp.action_chat_response_part(turn_id, part),
-  )
-
-  let chunks : Array[String] = [
-    "你好！这里是 **agy-ahp M2 Mock Host**。\n\n",
-    "我已收到你的消息：\n> ",
-    user_text,
-    "\n\n这是一条通过 AHP 协议流式推送的模拟回复（`chat/responsePart` → `chat/delta` → `chat/turnComplete`）。",
-  ]
-
-  for chunk in chunks {
-    if self.mock_chunk_delay_ms > 0 {
-      @async.sleep(self.mock_chunk_delay_ms)
-    }
-    if !self.is_turn_active(chat_uri, turn_id) {
-      return
-    }
-    part.content = part.content + chunk
-    self.broadcast_action(
-      chat_uri,
-      @ahp.action_chat_delta(turn_id, part_id, chunk),
-    )
-  }
-
-  if !self.is_turn_active(chat_uri, turn_id) {
-    return
-  }
-  let elapsed = now_ms() - started_ms
-  let duration = if elapsed < 0 { 0L } else { elapsed }
-  guard self.chats.get(chat_uri) is Some(latest_chat) else { return }
-  if finalize_active_turn(
-      latest_chat,
-      turn_id,
-      @ahp.TurnState::Complete,
-      duration,
-    ) {
-    self.broadcast_action(
-      chat_uri,
-      @ahp.action_chat_turn_complete(turn_id, duration),
-    )
-    self.sync_chat_summary(latest_chat)
+/// 从 `message.model.id` 中提取用户选择的模型 ID（若未指定则返回 `None`）。
+fn extract_requested_model(msg_obj : Map[String, Json]) -> String? {
+  match msg_obj.get("model") {
+    Some(Object(model_obj)) =>
+      match model_obj.get("id") {
+        Some(String(id)) if id.length() > 0 => Some(id)
+        _ => None
+      }
+    _ => None
   }
 }
 
 ///|
-/// 处理 `chat/turnStarted`：校验参数、写入 `activeTurn`、广播接受信封并启动后台流式 Mock 回复。
+/// 处理 `chat/turnStarted`：校验参数、写入 `activeTurn`、广播接受信封并启动 Mock 或真实 ACP 回复。
 async fn AhpHost::handle_chat_turn_started(
   self : AhpHost,
-  group : @async.TaskGroup[Unit],
+  conn_group : @async.TaskGroup[Unit],
   chat : ChatRecord,
   action_obj : Map[String, Json],
   raw_action : Json,
@@ -222,13 +167,36 @@ async fn AhpHost::handle_chat_turn_started(
 
   let started_ms = now_ms()
   let chat_uri = chat.resource
-  group.spawn_bg(allow_failure=true, async fn() {
-    self.stream_mock_reply(chat_uri, turn_id, user_text, started_ms)
-  })
+  let spawn_group = match self.bg_group {
+    Some(g) => g
+    None => conn_group
+  }
+
+  match chat.acp_session {
+    Some(acp_sess) => {
+      let requested_model = extract_requested_model(msg_obj)
+      spawn_group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+        self.run_acp_prompt(
+          chat_uri, acp_sess, turn_id, user_text, requested_model, started_ms,
+        )
+      })
+    }
+    None => {
+      let delay_ms = match self.backend {
+        Mock(chunk_delay_ms~) => chunk_delay_ms
+        AcpCommand(_) => 0
+      }
+      spawn_group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+        self.stream_mock_reply(
+          chat_uri, turn_id, user_text, started_ms, delay_ms,
+        )
+      })
+    }
+  }
 }
 
 ///|
-/// 处理 `chat/turnCancelled`：终止进行中的 Turn 并广播取消信封。
+/// 处理 `chat/turnCancelled`：终止进行中的 Turn、关闭挂起权限并通知底层 ACP 取消。
 async fn AhpHost::handle_chat_turn_cancelled(
   self : AhpHost,
   chat : ChatRecord,
@@ -260,6 +228,13 @@ async fn AhpHost::handle_chat_turn_cancelled(
   }
   self.broadcast_action(chat.resource, raw_action, origin~)
   self.sync_chat_summary(chat)
+
+  if chat.acp_session is Some(acp_sess) {
+    acp_sess.close_permissions()
+    acp_sess.client.cancel(acp_sess.acp_session_id) catch {
+      err => if @async.is_being_cancelled() { raise err }
+    }
+  }
 }
 
 ///|
@@ -362,6 +337,8 @@ async fn AhpHost::handle_dispatch_action(
         )
       "chat/turnCancelled" =>
         self.handle_chat_turn_cancelled(chat, action_obj, raw_action, origin)
+      "chat/toolCallConfirmed" =>
+        self.handle_tool_call_confirmed(chat, action_obj, raw_action, origin)
       "chat/draftChanged" =>
         self.broadcast_action(channel, raw_action, origin~)
       "chat/isReadChanged" => {

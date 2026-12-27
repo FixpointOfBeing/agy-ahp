@@ -1,4 +1,20 @@
 ///|
+/// 对话执行后端配置：
+/// - `Mock`：内存模拟流式回复（用于离线演示与单元测试）
+/// - `AcpCommand`：外部 ACP v1 子进程（默认 `agy acp`，也支持任意兼容 ACP v1 的命令）
+pub(all) enum BackendConfig {
+  Mock(chunk_delay_ms~ : Int)
+  AcpCommand(
+    provider~ : String,
+    display_name~ : String,
+    description~ : String,
+    command~ : String,
+    args~ : Array[String],
+    auth_method~ : String?,
+  )
+}
+
+///|
 /// 单条已连接客户端的状态（挂在 `AhpHost.clients` 中用于频道广播）。
 priv struct ConnectedClient {
   endpoint : @rpc.Endpoint
@@ -22,17 +38,20 @@ priv struct ChatRecord {
   resource : String
   session_resource : String
   state : @ahp.ChatState
+  mut acp_session : AcpChatSession?
 }
 
 ///|
-/// AHP 状态宿主（当前 M2 为内存态 Mock Host，维护根/会话/对话状态并支持多客户端广播）。
+/// AHP 状态宿主：管理根/会话/对话频道状态、全局单调 `serverSeq`、多客户端广播及底层执行后端。
 pub struct AhpHost {
   priv mut server_seq : Int64
   priv server_info : @ahp.ServerInfo
   priv root_state : @ahp.RootState
   priv default_directory : String?
   priv path_style : String?
-  priv mock_chunk_delay_ms : Int
+  priv backend : BackendConfig
+  priv on_log : ((String) -> Unit)?
+  priv mut bg_group : @async.TaskGroup[Unit]?
   priv mut next_conn_id : Int
   priv mut next_chat_seq : Int
   priv mut next_part_seq : Int
@@ -42,25 +61,15 @@ pub struct AhpHost {
 }
 
 ///|
-/// 创建一个包含单个 Mock Agent（Antigravity）的 `AhpHost`，用于 M1/M2 垂直切片联调。
-pub fn AhpHost::new_mock(
-  default_directory? : String,
-  server_version~ : String = "0.1.0",
-  mock_chunk_delay_ms~ : Int = 40,
+fn AhpHost::from_backend(
+  backend : BackendConfig,
+  initial_agent : @ahp.AgentInfo,
+  default_directory : String?,
+  server_version : String,
+  on_log : ((String) -> Unit)?,
 ) -> AhpHost {
-  let mock_model = @ahp.SessionModelInfo::{
-    id: "mock-default",
-    provider: "antigravity",
-    name: "Antigravity Default (Mock)",
-  }
-  let mock_agent = @ahp.AgentInfo::{
-    provider: "antigravity",
-    display_name: "Antigravity (Mock)",
-    description: "Google Antigravity ACP bridge (M2 mock host)",
-    models: [mock_model],
-  }
   let root_state = @ahp.RootState::{
-    agents: [mock_agent],
+    agents: [initial_agent],
     active_sessions: 0,
   }
   AhpHost::{
@@ -69,13 +78,79 @@ pub fn AhpHost::new_mock(
     root_state,
     default_directory,
     path_style: Some("posix"),
-    mock_chunk_delay_ms,
+    backend,
+    on_log,
+    bg_group: None,
     next_conn_id: 1,
     next_chat_seq: 1,
     next_part_seq: 1,
     clients: {},
     sessions: {},
     chats: {},
+  }
+}
+
+///|
+/// 创建一个对接真实 ACP v1 子进程（默认 `agy acp`）的 `AhpHost`。
+pub fn AhpHost::new_acp(
+  command~ : String = "agy",
+  args~ : Array[String] = ["acp"],
+  provider~ : String = "antigravity",
+  display_name~ : String = "Antigravity",
+  description~ : String = "Google Antigravity via ACP v1",
+  auth_method? : String,
+  default_directory? : String,
+  server_version~ : String = "0.1.0",
+  on_log? : (String) -> Unit,
+) -> AhpHost {
+  let initial_agent = @ahp.AgentInfo::{
+    provider,
+    display_name,
+    description,
+    models: [
+      @ahp.SessionModelInfo::{
+        id: "default",
+        provider,
+        name: "Agent Default",
+      },
+    ],
+  }
+  AhpHost::from_backend(
+    BackendConfig::AcpCommand(
+      provider~,
+      display_name~,
+      description~,
+      command~,
+      args~,
+      auth_method~,
+    ),
+    initial_agent,
+    default_directory,
+    server_version,
+    on_log,
+  )
+}
+
+///|
+/// 在宿主级结构化并发作用域中运行 `body`：使 ACP 子进程跨 WebSocket 重连存活，并在退出时统一清理。
+pub async fn AhpHost::with_background_group(
+  self : AhpHost,
+  body : async () -> Unit,
+) -> Unit {
+  @async.with_task_group(async fn(group) {
+    self.bg_group = Some(group)
+    defer {
+      self.close_all_acp()
+      self.bg_group = None
+    }
+    body()
+  })
+}
+
+///|
+fn AhpHost::log(self : AhpHost, msg : String) -> Unit {
+  if self.on_log is Some(cb) {
+    cb(msg)
   }
 }
 

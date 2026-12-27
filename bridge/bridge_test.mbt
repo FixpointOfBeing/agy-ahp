@@ -542,3 +542,47 @@ async test "reconnect restores surviving subscriptions in snapshot mode" {
     assert_eq(snaps.length(), 1)
   })
 }
+
+///|
+async test "resourceResolve and resourceList inspect local directories and reject missing paths" {
+  with_mock_host(async fn(client) {
+    let _ = do_initialize(client, initial_subscriptions=[])
+
+    // /tmp 一定存在且为 directory
+    let resolved = client.call(
+      "resourceResolve",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///tmp"),
+      }),
+    )
+    guard resolved is Object(res_obj) else {
+      abort("expected resourceResolve object")
+    }
+    assert_eq(res_obj.get("type"), Some(Json::string("directory")))
+
+    // resourceList /tmp 返回 entries 数组
+    let listed = client.call(
+      "resourceList",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///tmp"),
+      }),
+    )
+    guard listed is Object(list_obj) else {
+      abort("expected resourceList object")
+    }
+    assert_true(list_obj.get("entries") is Some(Array(_)))
+
+    // 不存在的路径返回 NotFound (-32008)
+    let missing = expect_failure(
+      client,
+      "resourceResolve",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///definitely-does-not-exist-agy-ahp"),
+      }),
+    )
+    assert_eq(missing.code, @rpc.not_found)
+  })
+}

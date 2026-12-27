@@ -14,11 +14,18 @@ import {
 pub struct AhpHost {
   // private fields
 }
-pub fn AhpHost::new_mock(default_directory? : String, server_version? : String, mock_chunk_delay_ms? : Int32) -> Self
+pub fn AhpHost::new_acp(command? : String, args? : Array[String], provider? : String, display_name? : String, description? : String, auth_method? : String, default_directory? : String, server_version? : String, on_log? : (String) -> Unit) -> Self
+pub fn AhpHost::new_mock(default_directory? : String, server_version? : String, mock_chunk_delay_ms? : Int32, on_log? : (String) -> Unit) -> Self
 pub fn AhpHost::root_snapshot(Self) -> @ahp.Snapshot
 pub async fn AhpHost::serve_connection(Self, @rpc.Endpoint) -> Unit
 pub fn AhpHost::server_seq(Self) -> Int64
 pub fn AhpHost::snapshot_for(Self, String) -> @ahp.Snapshot?
+pub async fn AhpHost::with_background_group(Self, async () -> Unit) -> Unit
+
+pub(all) enum BackendConfig {
+  Mock(chunk_delay_ms~ : Int32)
+  AcpCommand(provider~ : String, display_name~ : String, description~ : String, command~ : String, args~ : Array[String], auth_method~ : String?)
+}
 
 // Type aliases
 

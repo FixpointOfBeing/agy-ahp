@@ -1,9 +1,12 @@
-// AHP state host and RPC request/notification handlers (M2: in-memory sessions + streaming Mock replies).
+// AHP state host and ACP v1 <-> AHP 1.2.0 bridge (supports both Mock and real ACP v1 agents).
 
 import {
+  "fixpointofbeing/agy-ahp/acp",
   "fixpointofbeing/agy-ahp/ahp",
   "fixpointofbeing/agy-ahp/rpc",
   "moonbitlang/async",
+  "moonbitlang/async/aqueue",
+  "moonbitlang/async/fs",
   "moonbitlang/core/env",
   "moonbitstack/moonjrpc",
 }

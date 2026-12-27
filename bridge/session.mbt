@@ -66,9 +66,10 @@ fn AhpHost::handle_list_sessions(
 }
 
 ///|
-/// 处理 `createSession`：创建内存会话与默认 `ahp-chat:` 频道，并广播根频道变更与 `root/sessionAdded`。
+/// 处理 `createSession`：创建会话与默认 `ahp-chat:` 频道；若是 ACP 后端则按需启动子进程并刷新模型列表。
 async fn AhpHost::handle_create_session(
   self : AhpHost,
+  conn_group : @async.TaskGroup[Unit],
   params : Json?,
 ) -> Json {
   let obj = require_object(params, "createSession")
@@ -129,6 +130,7 @@ async fn AhpHost::handle_create_session(
     resource: chat_resource,
     session_resource: resource,
     state: chat_state,
+    acp_session: None,
   }
 
   let session_state = @ahp.SessionState::{
@@ -147,6 +149,40 @@ async fn AhpHost::handle_create_session(
     created_at: now,
     modified_at: now,
     state: session_state,
+  }
+
+  // 若配置了真实 ACP 后端，在创建会话时按需启动 ACP 子进程并同步真实模型目录
+  if self.backend is BackendConfig::AcpCommand(
+      provider~,
+      command~,
+      args~,
+      auth_method~,
+      ..
+    ) {
+    let cwd = match working_directories {
+      Some(dirs) if dirs.length() > 0 => file_uri_to_path(dirs[0])
+      _ => @env.current_dir().unwrap_or(".")
+    }
+    let spawn_group = match self.bg_group {
+      Some(g) => g
+      None => conn_group
+    }
+    let _ = self.start_acp_session(
+      spawn_group,
+      chat_record,
+      provider,
+      command,
+      args,
+      auth_method,
+      cwd,
+    ) catch {
+      err => {
+        if @async.is_being_cancelled() {
+          raise err
+        }
+        @rpc.rpc_error(@rpc.internal_error, "failed to start ACP agent: \{err}")
+      }
+    }
   }
 
   self.sessions[resource] = session_record
@@ -169,7 +205,7 @@ async fn AhpHost::handle_create_session(
 }
 
 ///|
-/// 处理 `disposeSession`：清理会话及其关联 Chat，广播 `root/activeSessionsChanged` 与 `root/sessionRemoved`。
+/// 处理 `disposeSession`：关闭关联 ACP 子进程、清理会话与 Chat，并广播移除通知。
 async fn AhpHost::handle_dispose_session(
   self : AhpHost,
   params : Json?,
@@ -180,8 +216,13 @@ async fn AhpHost::handle_dispose_session(
     @rpc.session_not_found_error(resource)
   }
 
-  for chat in session.state.chats {
-    self.chats.remove(chat.resource)
+  for chat_summary in session.state.chats {
+    if self.chats.get(chat_summary.resource) is Some(chat_rec) &&
+      chat_rec.acp_session is Some(acp_sess) {
+      acp_sess.close()
+      chat_rec.acp_session = None
+    }
+    self.chats.remove(chat_summary.resource)
   }
   self.sessions.remove(resource)
   self.root_state.active_sessions = self.sessions.length()
