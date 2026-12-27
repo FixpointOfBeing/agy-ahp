@@ -60,12 +60,10 @@ fn AhpHost::close_all_acp(self : AhpHost) -> Unit {
 }
 
 ///|
-/// 将 `file:///path/to/dir` 转换为本地文件路径 `/path/to/dir`。
+/// 将 `file:///...` 或 `vscode-agent-host://<authority>/...` 转换为本地文件路径。
 fn file_uri_to_path(uri : String) -> String {
-  if uri.has_prefix("file://") {
-    percent_decode_path(uri[7:].to_owned())
-  } else {
-    uri
+  require_file_uri_path(uri) catch {
+    _ => uri
   }
 }
 

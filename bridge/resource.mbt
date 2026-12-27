@@ -40,11 +40,46 @@ fn percent_decode_path(raw : String) -> String {
 }
 
 ///|
-fn require_file_uri_path(uri : String) -> String raise @moonjrpc.Failed {
-  if !uri.has_prefix("file://") {
-    @rpc.invalid_params_error("only file:// URIs are supported: \{uri}")
+fn strip_query_and_fragment(raw : String) -> String {
+  let no_hash = match raw.find("#") {
+    Some(idx) => raw[:idx].to_owned()
+    None => raw
   }
-  let path = percent_decode_path(uri[7:].to_owned())
+  match no_hash.find("?") {
+    Some(idx) => no_hash[:idx].to_owned()
+    None => no_hash
+  }
+}
+
+///|
+/// 将 AHP 资源 URI 解析为本地文件路径，兼容：
+/// - `file:///path/to/dir` 与 `file://localhost/path/to/dir`
+/// - VS Code 远程工作区包装格式 `vscode-agent-host://<authority>/path/to/dir?...`
+fn require_file_uri_path(uri : String) -> String raise @moonjrpc.Failed {
+  let raw_path : String = if uri.has_prefix("file://") {
+    let rest = strip_query_and_fragment(uri[7:].to_owned())
+    if rest.has_prefix("/") {
+      rest
+    } else {
+      match rest.find("/") {
+        Some(slash) => rest[slash:].to_owned()
+        None =>
+          @rpc.invalid_params_error("missing path in file:// URI: \{uri}")
+      }
+    }
+  } else if uri.has_prefix("vscode-agent-host://") {
+    let rest = strip_query_and_fragment(uri[20:].to_owned())
+    match rest.find("/") {
+      Some(slash) => rest[slash:].to_owned()
+      None =>
+        @rpc.invalid_params_error(
+          "missing path in vscode-agent-host:// URI: \{uri}",
+        )
+    }
+  } else {
+    @rpc.invalid_params_error("unsupported resource URI scheme: \{uri}")
+  }
+  let path = percent_decode_path(raw_path)
   if path.length() == 0 {
     @rpc.invalid_params_error("empty file path in URI: \{uri}")
   }

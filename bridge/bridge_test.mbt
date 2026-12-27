@@ -561,6 +561,19 @@ async test "resourceResolve and resourceList inspect local directories and rejec
     }
     assert_eq(res_obj.get("type"), Some(Json::string("directory")))
 
+    // 兼容 VS Code 远程包装 URI：vscode-agent-host://<authority>/tmp?...
+    let wrapped = client.call(
+      "resourceResolve",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("vscode-agent-host://127.0.0.1%3A8766/tmp?_ah=abc"),
+      }),
+    )
+    guard wrapped is Object(w_obj) else {
+      abort("expected wrapped resourceResolve object")
+    }
+    assert_eq(w_obj.get("type"), Some(Json::string("directory")))
+
     // resourceList /tmp 返回 entries 数组
     let listed = client.call(
       "resourceList",
