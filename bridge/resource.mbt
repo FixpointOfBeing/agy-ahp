@@ -227,3 +227,155 @@ async fn AhpHost::handle_resource_list(
   })
   Json::object({ "entries": Json::array(entries) })
 }
+
+///|
+let max_resource_read_bytes : Int64 = 16L * 1024L * 1024L
+
+///|
+let base64_alphabet : Array[Char] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  .to_array()
+
+///|
+/// 标准 RFC 4648 Base64 编码（用于 `resourceRead` 的 `encoding: "base64"`）。
+fn encode_base64(bytes : Bytes) -> String {
+  let out = StringBuilder()
+  let len = bytes.length()
+  let mut i = 0
+  while i < len {
+    let b0 = bytes[i].to_int()
+    let has_b1 = i + 1 < len
+    let has_b2 = i + 2 < len
+    let b1 = if has_b1 { bytes[i + 1].to_int() } else { 0 }
+    let b2 = if has_b2 { bytes[i + 2].to_int() } else { 0 }
+
+    let triple = (b0 << 16) | (b1 << 8) | b2
+    out.write_char(base64_alphabet[(triple >> 18) & 0x3F])
+    out.write_char(base64_alphabet[(triple >> 12) & 0x3F])
+    if has_b1 {
+      out.write_char(base64_alphabet[(triple >> 6) & 0x3F])
+    } else {
+      out.write_char('=')
+    }
+    if has_b2 {
+      out.write_char(base64_alphabet[triple & 0x3F])
+    } else {
+      out.write_char('=')
+    }
+    i += 3
+  }
+  out.to_string()
+}
+
+///|
+fn guess_content_type(path : String) -> String {
+  let lower = path.to_lower()
+  if lower.has_suffix(".json") {
+    "application/json"
+  } else if lower.has_suffix(".md") {
+    "text/markdown"
+  } else if lower.has_suffix(".png") {
+    "image/png"
+  } else if lower.has_suffix(".jpg") || lower.has_suffix(".jpeg") {
+    "image/jpeg"
+  } else if lower.has_suffix(".svg") {
+    "image/svg+xml"
+  } else if lower.has_suffix(".txt") ||
+    lower.has_suffix(".mbt") ||
+    lower.has_suffix(".rs") ||
+    lower.has_suffix(".ts") ||
+    lower.has_suffix(".js") ||
+    lower.has_suffix(".py") ||
+    lower.has_suffix(".toml") ||
+    lower.has_suffix(".yaml") ||
+    lower.has_suffix(".yml") {
+    "text/plain"
+  } else {
+    "application/octet-stream"
+  }
+}
+
+///|
+/// 处理 `resourceRead`：只读读取文件内容，支持 `utf-8` 与 `base64` 编码（单文件上限 16 MiB）。
+async fn AhpHost::handle_resource_read(
+  _self : AhpHost,
+  params : Json?,
+) -> Json {
+  let obj = require_object(params, "resourceRead")
+  require_root_channel(obj)
+  let uri = require_string(obj, "uri")
+  let requested_encoding : String? = match obj.get("encoding") {
+    None | Some(Null) => None
+    Some(String("utf-8")) => Some("utf-8")
+    Some(String("base64")) => Some("base64")
+    Some(_) =>
+      @rpc.invalid_params_error("encoding must be 'utf-8' or 'base64'")
+  }
+  let path = require_file_uri_path(uri)
+
+  let kind : @fs.FileKind = @fs.kind(path, follow_symlink=true) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      @rpc.not_found_error(uri)
+    }
+  }
+  if !(kind is Regular) {
+    @rpc.not_found_error(uri)
+  }
+
+  let canonical = @fs.realpath(path) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      path
+    }
+  }
+  let size = @fs.file_size(canonical) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      @rpc.not_found_error(uri)
+    }
+  }
+  if size > max_resource_read_bytes {
+    @rpc.invalid_params_error("resource exceeds 16 MiB read limit: \{uri}")
+  }
+
+  let raw = @fs.read_file(canonical) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      @rpc.permission_denied_error("cannot read resource: \{uri}")
+    }
+  }
+  let bytes = raw.binary()
+  let (encoding, data) : (String, String) = match requested_encoding {
+    Some("base64") => ("base64", encode_base64(bytes))
+    Some("utf-8") => ("utf-8", raw.text())
+    _ => {
+      let as_utf8 : String? = try {
+        Some(raw.text())
+      } catch {
+        err => {
+          if @async.is_being_cancelled() {
+            raise err
+          }
+          None
+        }
+      }
+      match as_utf8 {
+        Some(text) => ("utf-8", text)
+        None => ("base64", encode_base64(bytes))
+      }
+    }
+  }
+  Json::object({
+    "data": Json::string(data),
+    "encoding": Json::string(encoding),
+    "contentType": Json::string(guess_content_type(canonical)),
+  })
+}

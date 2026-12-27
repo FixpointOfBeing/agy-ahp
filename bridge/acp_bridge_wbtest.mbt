@@ -483,3 +483,30 @@ async test "ACP bridge auto-running tool emits single not-needed toolCallReady a
     group.return_immediately(())
   })
 }
+
+///|
+test "encode_base64 matches RFC 4648 standard test vectors" {
+  assert_eq(encode_base64(b""), "")
+  assert_eq(encode_base64(b"f"), "Zg==")
+  assert_eq(encode_base64(b"fo"), "Zm8=")
+  assert_eq(encode_base64(b"foo"), "Zm9v")
+  assert_eq(encode_base64(b"foob"), "Zm9vYg==")
+  assert_eq(encode_base64(b"fooba"), "Zm9vYmE=")
+  assert_eq(encode_base64(b"foobar"), "Zm9vYmFy")
+}
+
+///|
+test "percent_decode_path and require_file_uri_path handle spaces and wrapped URIs" {
+  assert_eq(
+    require_file_uri_path("file:///home/user/my%20repo?x=1#top"),
+    "/home/user/my repo",
+  )
+  assert_eq(
+    require_file_uri_path("file://localhost/tmp/test"),
+    "/tmp/test",
+  )
+  assert_eq(
+    require_file_uri_path("vscode-agent-host://127.0.0.1%3A8765/home/a%20b?_ah=xyz"),
+    "/home/a b",
+  )
+}

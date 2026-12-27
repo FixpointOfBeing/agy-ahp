@@ -626,3 +626,75 @@ async test "createSession accepts provider-scheme session URIs and rejects reser
     assert_eq(bad.code, @rpc.invalid_params)
   })
 }
+
+///|
+async test "resourceRead reads UTF-8 and Base64 files and rejects directories or bad encoding" {
+  with_mock_host(async fn(client) {
+    let _ = do_initialize(client, initial_subscriptions=[])
+
+    // 读取仓库内的 moon.mod（UTF-8）
+    let utf8 = client.call(
+      "resourceRead",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///home/fixpointofbeing/Workspace/agy-ahp/moon.mod"),
+        "encoding": Json::string("utf-8"),
+      }),
+    )
+    guard utf8 is Object(u_obj) &&
+      u_obj.get("data") is Some(String(text)) else {
+      abort("expected utf-8 resourceRead result")
+    }
+    assert_eq(u_obj.get("encoding"), Some(Json::string("utf-8")))
+    assert_true(text.contains("agy-ahp"))
+
+    // 同一文件以 base64 读取
+    let b64 = client.call(
+      "resourceRead",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///home/fixpointofbeing/Workspace/agy-ahp/moon.mod"),
+        "encoding": Json::string("base64"),
+      }),
+    )
+    guard b64 is Object(b_obj) &&
+      b_obj.get("data") is Some(String(encoded)) else {
+      abort("expected base64 resourceRead result")
+    }
+    assert_eq(b_obj.get("encoding"), Some(Json::string("base64")))
+    assert_true(encoded.length() > 0)
+
+    // 目录与不存在的文件均返回 NotFound (-32008)
+    let dir_err = expect_failure(
+      client,
+      "resourceRead",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///tmp"),
+      }),
+    )
+    assert_eq(dir_err.code, @rpc.not_found)
+
+    let missing = expect_failure(
+      client,
+      "resourceRead",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///definitely-missing-agy-ahp.txt"),
+      }),
+    )
+    assert_eq(missing.code, @rpc.not_found)
+
+    // 非法 encoding 返回 InvalidParams (-32602)
+    let bad_enc = expect_failure(
+      client,
+      "resourceRead",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("file:///home/fixpointofbeing/Workspace/agy-ahp/moon.mod"),
+        "encoding": Json::string("latin1"),
+      }),
+    )
+    assert_eq(bad_enc.code, @rpc.invalid_params)
+  })
+}

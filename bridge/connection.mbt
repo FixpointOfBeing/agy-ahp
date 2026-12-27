@@ -216,6 +216,7 @@ pub async fn AhpHost::serve_connection(
                 self.handle_resolve_session_config(params)
               "resourceResolve" => self.handle_resource_resolve(params)
               "resourceList" => self.handle_resource_list(params)
+              "resourceRead" => self.handle_resource_read(params)
               "createSession" => self.handle_create_session(group, params)
               "disposeSession" => self.handle_dispose_session(params)
               "fetchTurns" => self.handle_fetch_turns(params)
