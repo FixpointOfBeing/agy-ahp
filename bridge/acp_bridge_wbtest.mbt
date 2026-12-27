@@ -513,6 +513,15 @@ test "percent_decode_path and require_file_uri_path handle spaces and wrapped UR
     require_file_uri_path("vscode-agent-host://127.0.0.1%3A8765/home/a%20b?_ah=xyz"),
     "/home/a b",
   )
+  // 多字节 UTF-8 百分号编码（如 VS Code 传入的中文路径与 Emoji 路径）
+  assert_eq(
+    require_file_uri_path("file:///tmp/%E4%B8%AD%E6%96%87%E6%96%87%E4%BB%B6.txt"),
+    "/tmp/中文文件.txt",
+  )
+  assert_eq(
+    require_file_uri_path("file:///tmp/%F0%9F%9A%80/demo%201.md"),
+    "/tmp/🚀/demo 1.md",
+  )
 }
 
 ///|

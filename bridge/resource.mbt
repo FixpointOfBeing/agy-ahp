@@ -16,25 +16,87 @@ fn hex_nibble(ch : Char) -> Int? {
 }
 
 ///|
-/// 解码 `file://` URI 中的百分号转义（例如 `%20` → 空格），保持普通 UTF-8 字符原样。
+/// 将一段连续的 UTF-8 字节（0..255）解码为 Unicode 字符串，非法序列用 U+FFFD 兜底。
+fn decode_utf8_bytes(bytes : Array[Int], out : StringBuilder) -> Unit {
+  let len = bytes.length()
+  let mut i = 0
+  while i < len {
+    let b0 = bytes[i]
+    if b0 < 0x80 {
+      out.write_char(b0.unsafe_to_char())
+      i += 1
+    } else if (b0 & 0xE0) == 0xC0 && i + 1 < len {
+      let b1 = bytes[i + 1]
+      if (b1 & 0xC0) == 0x80 {
+        let cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F)
+        out.write_char(if cp >= 0x80 { cp.unsafe_to_char() } else { '\u{FFFD}' })
+        i += 2
+      } else {
+        out.write_char('\u{FFFD}')
+        i += 1
+      }
+    } else if (b0 & 0xF0) == 0xE0 && i + 2 < len {
+      let b1 = bytes[i + 1]
+      let b2 = bytes[i + 2]
+      if (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 {
+        let cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+        let valid = cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)
+        out.write_char(if valid { cp.unsafe_to_char() } else { '\u{FFFD}' })
+        i += 3
+      } else {
+        out.write_char('\u{FFFD}')
+        i += 1
+      }
+    } else if (b0 & 0xF8) == 0xF0 && i + 3 < len {
+      let b1 = bytes[i + 1]
+      let b2 = bytes[i + 2]
+      let b3 = bytes[i + 3]
+      if (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80 {
+        let cp = ((b0 & 0x07) << 18) |
+          ((b1 & 0x3F) << 12) |
+          ((b2 & 0x3F) << 6) |
+          (b3 & 0x3F)
+        let valid = cp >= 0x10000 && cp <= 0x10FFFF
+        out.write_char(if valid { cp.unsafe_to_char() } else { '\u{FFFD}' })
+        i += 4
+      } else {
+        out.write_char('\u{FFFD}')
+        i += 1
+      }
+    } else {
+      out.write_char('\u{FFFD}')
+      i += 1
+    }
+  }
+}
+
+///|
+/// 解码 `file://` URI 中的百分号转义（同时支持 `%20` 空格与 `%E4%B8%AD%E6%96%87` 多字节 UTF-8 路径）。
 fn percent_decode_path(raw : String) -> String {
   let chars : Array[Char] = raw.to_array()
   let out = StringBuilder()
+  let pending_bytes : Array[Int] = []
   let mut i = 0
   while i < chars.length() {
     if chars[i] == '%' && i + 2 < chars.length() {
       match (hex_nibble(chars[i + 1]), hex_nibble(chars[i + 2])) {
         (Some(hi), Some(lo)) => {
-          let code = (hi << 4) | lo
-          out.write_char(code.unsafe_to_char())
+          pending_bytes.push((hi << 4) | lo)
           i += 3
           continue
         }
         _ => ()
       }
     }
+    if pending_bytes.length() > 0 {
+      decode_utf8_bytes(pending_bytes, out)
+      pending_bytes.clear()
+    }
     out.write_char(chars[i])
     i += 1
+  }
+  if pending_bytes.length() > 0 {
+    decode_utf8_bytes(pending_bytes, out)
   }
   out.to_string()
 }
