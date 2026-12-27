@@ -1,0 +1,57 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/ahp_ws"
+
+import {
+  "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/ahp_client",
+  "fixpointofbeing/agy-ahp/ahp_host",
+  "fixpointofbeing/agy-ahp/rpc",
+  "moonbitlang/async/websocket",
+  "moonbitlang/core/json",
+  "moonbitstack/moonjrpc/peer",
+}
+
+// Values
+pub async fn connect_client(String, client_id? : String, auth_token? : String, on_recv? : (String) -> Unit, on_send? : (String) -> Unit, timeout_ms? : Int32?) -> (@websocket.Conn, @ahp_client.AhpClient)
+
+pub let default_port : Int32
+
+pub let default_ws_path : String
+
+pub fn endpoint_from_websocket(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit, timeout_ms? : Int32?) -> @rpc.Endpoint
+
+pub async fn with_ws_client(String, client_id? : String, auth_token? : String, on_action? : async (@ahp.ActionEnvelope) -> Unit, on_notification? : async (String, @json.Json?) -> Unit, on_recv? : (String) -> Unit, on_send? : (String) -> Unit, timeout_ms? : Int32?, async (@ahp_client.AhpClient) -> Unit) -> Unit
+
+// Errors
+
+// Types and methods
+pub struct AhpServer {
+  // private fields
+}
+pub async fn AhpServer::bind(ServerConfig, @ahp_host.AhpHost) -> Self
+pub fn AhpServer::close(Self) -> Unit
+pub fn AhpServer::port(Self) -> Int32
+pub async fn AhpServer::run(Self) -> Unit
+
+pub(all) struct ServerConfig {
+  host : String
+  port : Int32
+  ws_path : String
+  auth_token : String?
+  on_log : ((String) -> Unit)?
+}
+pub fn ServerConfig::default(on_log? : (String) -> Unit) -> Self
+
+pub struct WsFrames {
+  conn : @websocket.Conn
+  on_recv : ((String) -> Unit)?
+  on_send : ((String) -> Unit)?
+}
+pub fn WsFrames::new(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit) -> Self
+pub async fn WsFrames::read(Self) -> String?
+pub async fn WsFrames::write(Self, String) -> Unit
+pub impl @peer.Frames for WsFrames
+
+// Type aliases
+
+// Traits

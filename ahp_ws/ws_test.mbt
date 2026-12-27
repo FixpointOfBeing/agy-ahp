@@ -1,0 +1,126 @@
+///|
+/// `ahp_ws` 客户端与服务端 WebSocket 传输层端到端测试。
+
+///|
+async fn with_ephemeral_ws_server(
+  host : @ahp_host.AhpHost,
+  auth_token? : String,
+  on_log? : (String) -> Unit,
+  body : async (Int) -> Unit,
+) -> Unit {
+  let config = @ahp_ws.ServerConfig::{
+    host: "127.0.0.1",
+    port: 0,
+    ws_path: "/ahp",
+    auth_token,
+    on_log,
+  }
+  let srv = @ahp_ws.AhpServer::bind(config, host)
+  let port = srv.port()
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { srv.run() })
+    body(port)
+    group.return_immediately(())
+  })
+}
+
+///|
+test "ServerConfig::default uses Anki-safe port 18765" {
+  let cfg = @ahp_ws.ServerConfig::default()
+  assert_eq(cfg.port, 18765)
+  assert_eq(cfg.ws_path, "/ahp")
+}
+
+///|
+async test "GET /healthz returns 200 ok JSON and unknown paths return 404" {
+  let host = @ahp_host.AhpHost::new_mock(mock_chunk_delay_ms=0)
+  with_ephemeral_ws_server(host, async fn(port) {
+    let (res, body) = @http.get("http://127.0.0.1:\{port}/healthz")
+    assert_eq(res.code, 200)
+    assert_eq(
+      @json.parse(body.text()),
+      Json::object({
+        "ok": Json::boolean(true),
+        "serverSeq": Json::number(0.0),
+      }),
+    )
+    let (missing, _) = @http.get("http://127.0.0.1:\{port}/unknown")
+    assert_eq(missing.code, 404)
+  })
+}
+
+///|
+async test "with_ws_client authenticates and streams custom AhpHost turn over loopback WebSocket" {
+  let host = @ahp_host.AhpHost::from_turn_handler(
+    provider="echo-ws",
+    display_name="Echo WS Agent",
+    async fn(ctx, req) {
+      ctx.emit_markdown("WS echo: \{req.text}")
+      ctx.complete()
+    },
+  )
+  let logs : Array[String] = []
+
+  with_ephemeral_ws_server(
+    host,
+    auth_token="ws-secret",
+    on_log=line => logs.push(line),
+    async fn(port) {
+      // 未携带令牌时握手被 401 拒绝
+      let rejected : Bool = try {
+        let ws = @websocket.connect("ws://127.0.0.1:\{port}/ahp")
+        ws.close()
+        false
+      } catch {
+        @websocket.HandshakeRejected(_, resp) => resp.code == 401
+        _ => false
+      }
+      assert_true(rejected)
+
+      // 使用 with_ws_client 自动附带 Bearer 令牌并流式完成一轮对话
+      let actions : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
+        kind=Unbounded,
+      )
+      @ahp_ws.with_ws_client(
+        "ws://127.0.0.1:\{port}/ahp",
+        auth_token="ws-secret",
+        on_action=env => { let _ = actions.try_put(env) },
+        async fn(client) {
+          let init = client.initialize()
+          assert_eq(init.protocol_version, "1.2.0")
+
+          client.create_session("echo-ws:/s1", provider="echo-ws")
+          let sess = @ahp.SessionState::from_json(
+            client.subscribe("echo-ws:/s1").state,
+          )
+          let chat_uri = sess.default_chat
+          let mut chat = @ahp.ChatState::from_json(
+            client.subscribe(chat_uri).state,
+          )
+
+          let _ = client.start_turn(chat_uri, "t-ws-1", "hello sdk")
+          for ;; {
+            let env = actions.get()
+            if env.channel == chat_uri {
+              chat = @ahp.reduce_chat(chat, env.action)
+              if chat.turns.length() == 1 {
+                break
+              }
+            }
+          }
+          assert_eq(
+            chat.turns[0].response_parts,
+            [
+              @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+                id: "part-1",
+                content: "WS echo: hello sdk",
+              }),
+            ],
+          )
+        },
+      )
+    },
+  )
+
+  assert_true(logs.iter().any(l => l.contains("[ws#1] connected")))
+}

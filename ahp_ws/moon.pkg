@@ -1,0 +1,18 @@
+// WebSocket transport adapter for both `ahp_client` (dialing) and `ahp_host` (HTTP /healthz + WS /ahp server).
+
+import {
+  "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/ahp_client",
+  "fixpointofbeing/agy-ahp/ahp_host",
+  "fixpointofbeing/agy-ahp/rpc",
+  "moonbitlang/async",
+  "moonbitlang/async/http",
+  "moonbitlang/async/socket",
+  "moonbitlang/async/websocket",
+  "moonbitstack/moonjrpc/peer",
+}
+
+import {
+  "moonbitlang/async/aqueue",
+  "moonbitlang/core/json",
+} for "test"
