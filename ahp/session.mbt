@@ -88,7 +88,7 @@ pub(all) struct SessionState {
   provider : String
   mut title : String
   mut status : Int
-  mut lifecycle : SessionLifecycle
+  lifecycle : SessionLifecycle
   active_clients : Array[Json]
   chats : Array[ChatSummary]
   default_chat : String

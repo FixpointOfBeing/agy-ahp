@@ -120,11 +120,11 @@ pub fn AgentInfo::to_json(Self) -> @json.Json
 pub(all) struct ChatState {
   resource : String
   mut title : String
-  mut status : Int32
+  status : Int32
   mut modified_at : String
   working_directories : Array[String]?
   turns : Array[CompletedTurn]
-  mut active_turn : ActiveTurn?
+  active_turn : ActiveTurn?
 }
 pub fn ChatState::to_json(Self) -> @json.Json
 pub fn ChatState::to_summary(Self) -> ChatSummary
@@ -165,14 +165,14 @@ pub fn InitializeResult::to_json(Self) -> @json.Json
 #derive(Eq, @debug.Debug)
 pub(all) struct MarkdownPart {
   id : String
-  mut content : String
+  content : String
 }
 pub fn MarkdownPart::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ReasoningPart {
   id : String
-  mut content : String
+  content : String
 }
 pub fn ReasoningPart::to_json(Self) -> @json.Json
 
@@ -188,7 +188,7 @@ pub fn ResponsePart::to_json(Self) -> @json.Json
 #derive(Eq, @debug.Debug)
 pub(all) struct RootState {
   agents : Array[AgentInfo]
-  mut active_sessions : Int32
+  active_sessions : Int32
 }
 pub fn RootState::to_json(Self) -> @json.Json
 
@@ -227,7 +227,7 @@ pub(all) struct SessionState {
   provider : String
   mut title : String
   mut status : Int32
-  mut lifecycle : SessionLifecycle
+  lifecycle : SessionLifecycle
   active_clients : Array[@json.Json]
   chats : Array[ChatSummary]
   default_chat : String

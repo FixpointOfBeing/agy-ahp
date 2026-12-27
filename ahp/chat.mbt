@@ -21,7 +21,7 @@ pub fn TurnState::to_wire_string(self : TurnState) -> String {
 #derive(Eq, Debug)
 pub(all) struct MarkdownPart {
   id : String
-  mut content : String
+  content : String
 }
 
 ///|
@@ -38,7 +38,7 @@ pub fn MarkdownPart::to_json(self : MarkdownPart) -> Json {
 #derive(Eq, Debug)
 pub(all) struct ReasoningPart {
   id : String
-  mut content : String
+  content : String
 }
 
 ///|
@@ -185,11 +185,11 @@ pub fn CompletedTurn::to_json(self : CompletedTurn) -> Json {
 pub(all) struct ChatState {
   resource : String
   mut title : String
-  mut status : Int
+  status : Int
   mut modified_at : String
   working_directories : Array[String]?
   turns : Array[CompletedTurn]
-  mut active_turn : ActiveTurn?
+  active_turn : ActiveTurn?
 }
 
 ///|

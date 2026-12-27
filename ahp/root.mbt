@@ -57,7 +57,7 @@ pub fn AgentInfo::to_json(self : AgentInfo) -> Json {
 #derive(Eq, Debug)
 pub(all) struct RootState {
   agents : Array[AgentInfo]
-  mut active_sessions : Int
+  active_sessions : Int
 }
 
 ///|

@@ -45,7 +45,13 @@ pub fn format_iso8601_utc(epoch_ms : Int64) -> String {
   let minute = (secs_of_day % 3600L) / 60L
   let second = secs_of_day % 60L
 
-  // Howard Hinnant civil_from_days: 1970-01-01 对应 days = 0
+  // Howard Hinnant civil_from_days 算法：将自 1970-01-01 起的天数转换为公历年月日。
+  // 以 0000-03-01 为纪元起点（把闰日 2 月 29 日放到每年末尾，每 400 年一个完整闰年周期 = 146097 天）：
+  // - era：第几个 400 年周期
+  // - doe (day of era)：当前 400 年周期内的第几天 [0, 146096]
+  // - yoe (year of era)：当前 400 年周期内的第几年 [0, 399]
+  // - doy (day of year)：自当年 3 月 1 日起的第几天 [0, 365]
+  // - mp (month prime)：以 3 月为 0 的月份索引 [0, 11]
   let z = days + 719468L
   let era = z / 146097L
   let doe = z - era * 146097L

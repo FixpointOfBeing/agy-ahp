@@ -85,14 +85,20 @@ pub fn compare_semver(a : SemVer, b : SemVer) -> Int {
 
 ///|
 /// 判断客户端声明的版本 `offered` 是否落在服务端基线 `baseline` 的 caret (`^`) 兼容范围内：
-/// - `major > 0`：同主版本且 `offered >= baseline`
-/// - `major == 0, minor > 0`：同主/次版本且 `offered >= baseline`
-/// - `major == 0, minor == 0`：完全相等
+/// - `^1.2.0`（`major > 0`）：同主版本且 `offered >= baseline`
+/// - `^0.9.0`（`major == 0, minor > 0`）：同主/次版本且 `offered >= baseline`
+/// - `^0.0.x`（`major == 0, minor == 0`）：三个段完全相等
 fn is_caret_compatible(offered : SemVer, baseline : SemVer) -> Bool {
-  offered.major == baseline.major &&
-  (offered.major > 0 || offered.minor == baseline.minor) &&
-  (offered.major > 0 || offered.minor > 0 || offered.patch == baseline.patch) &&
-  compare_semver(offered, baseline) >= 0
+  if compare_semver(offered, baseline) < 0 {
+    return false
+  }
+  if baseline.major > 0 {
+    offered.major == baseline.major
+  } else if baseline.minor > 0 {
+    offered.major == 0 && offered.minor == baseline.minor
+  } else {
+    offered == baseline
+  }
 }
 
 ///|
