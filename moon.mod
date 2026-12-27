@@ -8,9 +8,25 @@ repository = "https://github.com/FixpointOfBeing/agy-ahp"
 
 license = "MIT"
 
-keywords = [ "antigravity", "ahp", "acp", "agent-host-protocol", "vscode" ]
+keywords = [
+  "antigravity",
+  "google-antigravity",
+  "agy",
+  "agy-ahp",
+  "ahp",
+  "acp",
+  "acp-to-ahp",
+  "acp-ahp-bridge",
+  "acp-ahp-adapter",
+  "acp-ahp-adaptor",
+  "agent-host-protocol",
+  "agent-client-protocol",
+  "ahp-sdk",
+  "vscode",
+  "moonbit",
+]
 
-description = "Agent Host Protocol (AHP) server for Google Antigravity in MoonBit"
+description = "Google Antigravity (agy) & ACP-to-AHP bridge / adapter (adaptor) for VS Code Agents Window, plus a reusable MoonBit Agent Host Protocol (AHP) Client & Host SDK"
 
 preferred_target = "native"
 

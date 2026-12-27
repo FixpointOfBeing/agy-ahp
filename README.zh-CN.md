@@ -1,11 +1,17 @@
-# agy-ahp
+# agy-ahp — Google Antigravity 与 ACP-to-AHP 协议桥接器 / 适配器（含 MoonBit AHP SDK）
 
 [English](README.md) | 简体中文
 
-基于 [MoonBit](https://www.moonbitlang.com/) 实现的轻量级 [Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK 与 **ACP v1 → AHP 1.2.0** 协议桥接器，同时提供两层能力：
+**`agy-ahp`** 是一个基于 [MoonBit](https://www.moonbitlang.com/) 原生实现的轻量级 **ACP-to-AHP 桥接器 / 适配器（ACP AHP Bridge / Adapter / Adaptor）** 与可复用 **[Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK**，让 **VS Code Agents Window**（`code --agents`，通过 `chat.remoteAgentHosts`）可以直接连接 **Google Antigravity**（`agy acp`）或任意兼容 [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) 的 AI 编程助手：
 
-1. **开箱即用的 `agy-ahp` 桥接服务**：编译为单文件原生可执行程序，让 **VS Code Agents Window**（`code --agents`）直接连接 **Google Antigravity**（`agy acp`）或任意兼容 [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) 的 AI 编程助手。
+1. **开箱即用的 `agy-ahp` 桥接服务**：编译为单文件原生可执行程序（运行时零 Node.js / Python 依赖），将 stdio **ACP v1**（`agy acp`）实时桥接为 WebSocket **AHP 1.2.0**，完整支持流式对话、思考过程、双向工具权限审批、模型与工作模式切换及只读工作区浏览。
 2. **可复用的 MoonBit AHP 1.2.0 SDK（`ahp` · `ahp_client` · `ahp_host` · `ahp_ws`）**：对标官方 Rust SDK（`ahp-types` · `ahp` · `ahp-ws`）的分层设计，提供零 I/O 强类型编解码与纯 Reducer、传输无关的异步 Client SDK、传输无关的异步 Host SDK（`TurnContext`）及 WebSocket 传输适配层，方便第三方 MoonBit 项目快速编写自己的 AHP 客户端或 Agent Host。
+
+## 为什么使用 `agy-ahp`？
+
+- **在 VS Code Agents 窗口中直连 Google Antigravity（`agy`）**：`agy acp` 采用命令行 stdio ACP 协议，而 VS Code 多会话 Agents 窗口采用 WebSocket AHP 协议；`agy-ahp` 通过后台常驻进程预热将新建会话延迟压至 ~115ms。
+- **通用 ACP → AHP 适配器 / 网关**：默认适配 `agy acp`，也可通过 `--acp-cmd` / `--acp-arg` 无缝桥接任意其他兼容 ACP v1 的 CLI 编程助手。
+- **MoonBit 生态首个 AHP 协议 SDK**：补齐官方 Rust / TypeScript / Go / Kotlin / Swift / .NET 之外的 MoonBit 客户端与服务端（`AhpHost`）开发套件。
 
 ## 架构与子包划分
 

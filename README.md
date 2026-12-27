@@ -1,11 +1,17 @@
-# agy-ahp
+# agy-ahp — Google Antigravity & ACP-to-AHP Bridge / Adapter (+ MoonBit AHP SDK)
 
 English | [简体中文](README.zh-CN.md)
 
-A lightweight [Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK and **ACP v1 → AHP 1.2.0** bridge written in [MoonBit](https://www.moonbitlang.com/), providing:
+**`agy-ahp`** is a lightweight, native **ACP-to-AHP bridge / adapter (adaptor) and gateway** plus a reusable **[Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK** written in [MoonBit](https://www.moonbitlang.com/). It lets **VS Code Agents Window** (`code --agents`, via `chat.remoteAgentHosts`) connect directly to **Google Antigravity** (`agy acp`) or any [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) coding agent:
 
-1. **Ready-to-run `agy-ahp` Bridge Server**: Native single-file binary connecting **VS Code Agents Window** (`code --agents`) to **Google Antigravity** (`agy acp`) or any [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) coding agent.
-2. **Reusable MoonBit AHP 1.2.0 SDK (`ahp` · `ahp_client` · `ahp_host` · `ahp_ws`)**: Transport-agnostic wire types, pure reducers, async Client SDK, async Host SDK (`TurnContext`), and WebSocket adapter — modeled after the official Rust (`ahp-types` · `ahp` · `ahp-ws`) SDK so third-party MoonBit projects can easily write custom AHP clients or agent hosts.
+1. **Ready-to-run `agy-ahp` Bridge / Adapter Server**: Native single-file executable (zero Node.js / Python runtime required) translating stdio **ACP v1** (`agy acp`) into WebSocket **AHP 1.2.0** with streaming chat, reasoning, tool approvals, model & mode switching, and read-only workspace browsing.
+2. **Reusable MoonBit AHP 1.2.0 SDK (`ahp` · `ahp_client` · `ahp_host` · `ahp_ws`)**: Transport-agnostic wire types, pure reducers, async Client SDK, async Host SDK (`TurnContext`), and WebSocket adapter — modeled after the official Rust (`ahp-types` · `ahp` · `ahp-ws`) SDK so third-party MoonBit projects can easily build custom AHP clients or agent hosts.
+
+## Why `agy-ahp`?
+
+- **Use Google Antigravity (`agy`) inside VS Code Agents Window**: `agy acp` speaks stdio ACP, while VS Code's multi-session Agents Window speaks WebSocket AHP. `agy-ahp` bridges the two protocols with ~115ms prewarmed session startup.
+- **Universal ACP → AHP Adapter / Bridge**: Works out of the box with `agy acp` and can wrap any other ACP v1 CLI coding agent via `--acp-cmd` / `--acp-arg`.
+- **First MoonBit SDK for Agent Host Protocol**: Provides both client and server (`AhpHost`) building blocks alongside official Rust, TypeScript, Go, Kotlin, Swift, and .NET AHP libraries.
 
 ## Architecture & Package Layout
 
