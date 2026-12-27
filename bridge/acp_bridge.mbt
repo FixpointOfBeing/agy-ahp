@@ -73,6 +73,16 @@ fn file_uri_to_path(uri : String) -> String {
 }
 
 ///|
+/// 将底层 ACP / JSON-RPC 异常格式化为人类可读的错误文本（避免 `@moonjrpc.Failed` 只打印类型名）。
+fn format_bridge_error(err : Error) -> String {
+  match err {
+    @moonjrpc.Failed(f) => "[\{f.code}] \{f.message}"
+    @acp.AcpError::ProtocolError(msg) => msg
+    other => "\{other}"
+  }
+}
+
+///|
 fn format_tool_json(json : Json?) -> String? {
   match json {
     None | Some(Null) => None
@@ -289,7 +299,9 @@ async fn AhpHost::apply_acp_config_updates(
           if @async.is_being_cancelled() {
             raise err
           }
-          self.log("[acp] set_mode(\{val}) failed: \{err}")
+          self.log(
+            "[acp] set_mode(\{val}) failed: \{format_bridge_error(err)}",
+          )
         }
       }
     } else {
@@ -302,7 +314,9 @@ async fn AhpHost::apply_acp_config_updates(
           if @async.is_being_cancelled() {
             raise err
           }
-          self.log("[acp] set_config_option(\{key}=\{val}) failed: \{err}")
+          self.log(
+            "[acp] set_config_option(\{key}=\{val}) failed: \{format_bridge_error(err)}",
+          )
           []
         }
       }
@@ -392,7 +406,9 @@ async fn AhpHost::prewarm_acp(
       if @async.is_being_cancelled() {
         raise err
       }
-      self.log("[acp] prewarm failed (will retry on createSession): \{err}")
+      self.log(
+        "[acp] prewarm failed (will retry on createSession): \{format_bridge_error(err)}",
+      )
       return
     }
   }
@@ -881,7 +897,9 @@ async fn AhpHost::run_acp_prompt(
             if @async.is_being_cancelled() {
               raise err
             }
-            self.log("[acp] set_config_option(model=\{model_id}) failed: \{err}")
+            self.log(
+              "[acp] set_config_option(model=\{model_id}) failed: \{format_bridge_error(err)}",
+            )
             false
           }
         }
@@ -898,7 +916,9 @@ async fn AhpHost::run_acp_prompt(
             if @async.is_being_cancelled() {
               raise err
             }
-            self.log("[acp] set_model(\{model_id}) failed: \{err}")
+            self.log(
+              "[acp] set_model(\{model_id}) failed: \{format_bridge_error(err)}",
+            )
             false
           }
         }
@@ -947,7 +967,7 @@ async fn AhpHost::run_acp_prompt(
         self.sync_chat_summary(chat)
       }
     Err(err) => {
-      let msg = "\{err}"
+      let msg = format_bridge_error(err)
       self.apply_and_broadcast_action(
         chat_uri,
         @ahp.action_chat_error(turn_id, duration, "acp_error", msg),

@@ -784,6 +784,13 @@ async test "ACP bridge maps prompt RPC failure to chat/error and Error status" {
     assert_eq(chat_rec.state.status, @ahp.status_error)
     assert_eq(chat_rec.state.turns.length(), 1)
     assert_eq(chat_rec.state.turns[0].state, @ahp.TurnState::Error)
+    // 验证 @moonjrpc.Failed 展开为真实错误码和消息，而非类型名
+    guard chat_rec.state.turns[0].response_parts[0] is @ahp.ResponsePart::Error(
+      err_part
+    ) else {
+      abort("expected Error response part")
+    }
+    assert_true(err_part.stringify().contains("upstream quota exceeded"))
 
     ahp_c.close()
     ahp_s.close()

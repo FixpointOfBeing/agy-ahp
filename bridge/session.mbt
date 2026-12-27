@@ -175,7 +175,10 @@ async fn AhpHost::handle_create_session(
         if @async.is_being_cancelled() {
           raise err
         }
-        @rpc.rpc_error(@rpc.internal_error, "failed to start ACP agent: \{err}")
+        @rpc.rpc_error(
+          @rpc.internal_error,
+          "failed to start ACP agent: \{format_bridge_error(err)}",
+        )
       }
     }
     if client_config.length() > 0 {
