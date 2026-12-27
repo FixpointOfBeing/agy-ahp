@@ -1,5 +1,7 @@
 # agy-ahp
 
+English | [简体中文](README.zh-CN.md)
+
 A lightweight [Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) server and **ACP v1 → AHP 1.2.0** bridge written in [MoonBit](https://www.moonbitlang.com/) (Native target), enabling **VS Code Agents Window** (`code --agents`) and other AHP 1.x clients to connect to **Google Antigravity** (`agy acp`) or any [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) coding agent.
 
 ## Features
