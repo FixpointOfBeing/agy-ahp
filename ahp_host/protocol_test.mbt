@@ -3,7 +3,7 @@
 async fn with_mock_host(
   test_body : async (@rpc.Endpoint) -> Unit,
 ) -> Unit {
-  let host = @bridge.AhpHost::new_mock(default_directory="file:///workspace")
+  let host = @ahp_host.AhpHost::new_mock(default_directory="file:///workspace")
   let (client_frames, server_frames) = @rpc.memory_frames_pair()
   let client = @rpc.Endpoint::from_memory(client_frames, timeout_ms=Some(2000))
   let server = @rpc.Endpoint::from_memory(server_frames, timeout_ms=Some(2000))
@@ -220,7 +220,7 @@ async fn with_mock_host_and_notices(
   mock_chunk_delay_ms? : Int = 0,
   test_body : async (@rpc.Endpoint, @aqueue.Queue[(String, Json?)]) -> Unit,
 ) -> Unit {
-  let host = @bridge.AhpHost::new_mock(
+  let host = @ahp_host.AhpHost::new_mock(
     default_directory="file:///workspace",
     mock_chunk_delay_ms~,
   )
@@ -701,7 +701,7 @@ async test "resourceRead reads UTF-8 and Base64 files and rejects directories or
 
 ///|
 async test "two subscribed clients both receive broadcast actions for the same chat" {
-  let host = @bridge.AhpHost::new_mock(
+  let host = @ahp_host.AhpHost::new_mock(
     default_directory="file:///workspace",
     mock_chunk_delay_ms=0,
   )

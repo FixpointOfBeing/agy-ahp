@@ -10,7 +10,6 @@ fn extract_acp_models(
   let mut model_config_id : String? = None
   let mut current_model_id : String? = None
 
-  // 优先读取现代 configOptions 中 category == "model" 的选项
   for opt in sess_res.config_options {
     if opt.category == Some("model") || opt.id == "model" {
       model_config_id = Some(opt.id)
@@ -28,7 +27,6 @@ fn extract_acp_models(
     }
   }
 
-  // 回退兼容仅返回旧式 models.availableModels 的 ACP Agent
   if discovered.length() == 0 {
     current_model_id = sess_res.current_model_id
     for m in sess_res.models {
@@ -39,35 +37,16 @@ fn extract_acp_models(
 }
 
 ///|
-/// 从 ACP `session/new` 结果同步模型列表，若发生变更则广播 `root/agentsChanged` 刷新 VS Code 模型选择器。
-async fn AhpHost::sync_models_from_acp(
-  self : AhpHost,
-  provider : String,
+async fn AcpBridge::sync_models(
+  self : AcpBridge,
+  host : @ahp_host.AhpHost,
   sess_res : @acp.NewSessionResult,
 ) -> (String?, String?) {
   let (discovered, model_config_id, current_model_id) = extract_acp_models(
-    provider, sess_res,
+    self.provider,
+    sess_res,
   )
-  if discovered.length() == 0 {
-    return (model_config_id, current_model_id)
-  }
-
-  let next_agents = self.root_state.agents.copy()
-  let mut changed = false
-  for i = 0; i < next_agents.length(); i = i + 1 {
-    let agent = next_agents[i]
-    if agent.provider == provider && agent.models != discovered {
-      next_agents[i] = @ahp.AgentInfo::{ ..agent, models: discovered }
-      changed = true
-      break
-    }
-  }
-  if changed {
-    self.apply_and_broadcast_action(
-      @ahp.root_channel,
-      @ahp.action_root_agents_changed(next_agents),
-    )
-  }
+  host.update_agent_models(self.provider, discovered)
   (model_config_id, current_model_id)
 }
 
@@ -79,7 +58,6 @@ priv struct EnumChoice {
 }
 
 ///|
-/// 将一组枚举选项统一编码为 AHP `SessionConfigPropertySchema` JSON 对象。
 fn build_enum_property(
   title : String,
   default_value : String?,
@@ -119,10 +97,9 @@ fn build_enum_property(
 }
 
 ///|
-/// 从 ACP `session/new` 返回的非模型 `configOptions`（如 `mode`、`thought_level`）或旧式 `modes`
-/// 构建 AHP `SessionConfigSchema` 与默认值，供 `resolveSessionConfig` 和 `SessionState.config` 暴露给 VS Code。
-fn AhpHost::sync_config_from_acp(
-  self : AhpHost,
+fn AcpBridge::sync_config(
+  _self : AcpBridge,
+  host : @ahp_host.AhpHost,
   sess_res : @acp.NewSessionResult,
 ) -> (Set[String], Bool) {
   let props : Map[String, Json] = Map([])
@@ -131,8 +108,9 @@ fn AhpHost::sync_config_from_acp(
   let mut mode_uses_legacy = false
 
   for opt in sess_res.config_options {
-    // 模型列表已由 root/agentsChanged 走原生选择器，不重复放进 config 表单
-    if opt.category == Some("model") || opt.id == "model" || opt.options.length() == 0 {
+    if opt.category == Some("model") ||
+      opt.id == "model" ||
+      opt.options.length() == 0 {
       continue
     }
     let choices : Array[EnumChoice] = opt.options.map(c => EnumChoice::{
@@ -150,7 +128,6 @@ fn AhpHost::sync_config_from_acp(
     option_ids.insert(opt.id)
   }
 
-  // 回退兼容仅返回旧式 `modes.availableModes` 的 ACP Agent
   if !option_ids.contains("mode") && sess_res.modes.length() > 0 {
     mode_uses_legacy = true
     let choices : Array[EnumChoice] = sess_res.modes.map(m => EnumChoice::{
@@ -170,29 +147,30 @@ fn AhpHost::sync_config_from_acp(
   }
 
   if props.length() > 0 {
-    self.session_config_schema = Json::object({
+    let schema = Json::object({
       "type": Json::string("object"),
       "properties": Json::object(props),
     })
-    self.session_config_defaults = defaults
+    host.set_session_config_schema(schema, defaults)
   }
   (option_ids, mode_uses_legacy)
 }
 
 ///|
-/// 将客户端提交的会话配置变更转发到 ACP（仅转发 ACP 声明过的配置键，忽略 VS Code 内部键如 `sensitiveEditLocations`）。
-async fn AhpHost::apply_acp_config_updates(
-  self : AhpHost,
+async fn AcpBridge::apply_config_updates(
+  self : AcpBridge,
+  host : @ahp_host.AhpHost,
   acp_sess : AcpChatSession,
   cfg_obj : Map[String, Json],
   skip_defaults~ : Bool = false,
 ) -> Unit {
+  let defaults = host.session_config_defaults()
   for key, val_json in cfg_obj {
     if !acp_sess.config_option_ids.contains(key) {
       continue
     }
     guard val_json is String(val) && val.length() > 0 else { continue }
-    if skip_defaults && self.session_config_defaults.get(key) == Some(val_json) {
+    if skip_defaults && defaults.get(key) == Some(val_json) {
       continue
     }
     if key == "mode" && acp_sess.mode_uses_legacy {
@@ -225,9 +203,8 @@ async fn AhpHost::apply_acp_config_updates(
 }
 
 ///|
-/// 仅当用户显式选择了与当前不同的模型时才向 ACP 发送切换请求，避免首轮对话多一次多余 RTT。
-async fn AhpHost::switch_acp_model_if_needed(
-  self : AhpHost,
+async fn AcpBridge::switch_model_if_needed(
+  self : AcpBridge,
   acp_sess : AcpChatSession,
   requested_model : String?,
 ) -> Unit {

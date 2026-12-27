@@ -31,18 +31,6 @@ pub fn Endpoint::from_frames(
 }
 
 ///|
-/// 基于已建立的 WebSocket 连接创建 `Endpoint`。
-pub fn Endpoint::from_websocket(
-  conn : @websocket.Conn,
-  on_recv? : (String) -> Unit,
-  on_send? : (String) -> Unit,
-  timeout_ms~ : Int32? = Some(@peer.timeout_ms),
-) -> Endpoint {
-  let ws = WsFrames::new(conn, on_recv?, on_send?)
-  Endpoint::from_frames((ws : &@peer.Frames), timeout_ms~)
-}
-
-///|
 /// 基于内存通道创建 `Endpoint`（用于单元测试）。
 pub fn Endpoint::from_memory(
   frames : MemoryFrames,

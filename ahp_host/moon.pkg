@@ -15,4 +15,5 @@ import {
   "fixpointofbeing/agy-ahp/ahp_client",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
+  "moonbitstack/moonjrpc",
 } for "test"

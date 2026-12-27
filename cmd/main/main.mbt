@@ -20,7 +20,7 @@ fn print_usage() -> Unit {
   println("")
   println("Usage: agy-ahp [options]")
   println("  --host <addr>         Bind address (default: 127.0.0.1)")
-  println("  --port <port>         Listen port (default: 8765)")
+  println("  --port <port>         Listen port (default: 18765)")
   println("  --path <path>         WebSocket path (default: /ahp)")
   println("  --token <token>       Optional Bearer / ?token= auth token")
   println("  --acp-cmd <cmd>       ACP v1 executable (default: agy)")
@@ -64,8 +64,8 @@ fn require_next_arg(args : Array[String], i : Int, flag : String) -> String {
 ///|
 fn parse_cli_args(args : Array[String]) -> CliOptions {
   let mut host = "127.0.0.1"
-  let mut port = 8765
-  let mut ws_path = "/ahp"
+  let mut port = @ahp_ws.default_port
+  let mut ws_path = @ahp_ws.default_ws_path
   let mut auth_token : String? = None
   let mut verbose = true
   let mut mock_mode = false
@@ -186,9 +186,9 @@ async fn main {
   }
   let default_directory = default_directory_uri()
   let host = if opts.mock_mode {
-    @bridge.AhpHost::new_mock(default_directory?, on_log?)
+    @ahp_host.AhpHost::new_mock(default_directory?, on_log?)
   } else {
-    @bridge.AhpHost::new_acp(
+    @bridge.new_acp_host(
       command=opts.acp_cmd,
       args=opts.acp_args,
       provider=opts.provider,
@@ -199,7 +199,7 @@ async fn main {
     )
   }
 
-  let config = @server.ServerConfig::{
+  let config = @ahp_ws.ServerConfig::{
     host: opts.host,
     port: opts.port,
     ws_path: opts.ws_path,
@@ -207,7 +207,7 @@ async fn main {
     on_log,
   }
 
-  let srv = @server.AhpServer::bind(config, host)
+  let srv = @ahp_ws.AhpServer::bind(config, host)
   let actual_port = srv.port()
   let mode_label = if opts.mock_mode {
     "Mock Host"

@@ -1,19 +1,22 @@
-// AHP state host and ACP v1 <-> AHP 1.2.0 bridge (supports both Mock and real ACP v1 agents).
+// ACP v1 -> AHP 1.2.0 bridge adapter built on top of `ahp_host` and `acp`.
 
 import {
   "fixpointofbeing/agy-ahp/acp",
   "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/ahp_host",
   "fixpointofbeing/agy-ahp/rpc",
   "moonbitlang/async",
-  "moonbitlang/async/aqueue",
-  "moonbitlang/async/fs",
-  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
   "moonbitstack/moonjrpc",
 }
 
 import {
+  "fixpointofbeing/agy-ahp/ahp_ws",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
-  "moonbitstack/moonjrpc",
 } for "test"
+
+import {
+  "fixpointofbeing/agy-ahp/ahp_client",
+  "moonbitlang/async/aqueue",
+} for "wbtest"

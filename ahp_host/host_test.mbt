@@ -122,3 +122,42 @@ async test "Custom MoonBit Agent built with AhpHost::from_turn_handler pairs cle
     group.return_immediately(())
   })
 }
+
+///|
+test "encode_base64 matches RFC 4648 standard test vectors" {
+  assert_eq(@ahp_host.encode_base64(b""), "")
+  assert_eq(@ahp_host.encode_base64(b"f"), "Zg==")
+  assert_eq(@ahp_host.encode_base64(b"fo"), "Zm8=")
+  assert_eq(@ahp_host.encode_base64(b"foo"), "Zm9v")
+  assert_eq(@ahp_host.encode_base64(b"foob"), "Zm9vYg==")
+  assert_eq(@ahp_host.encode_base64(b"fooba"), "Zm9vYmE=")
+  assert_eq(@ahp_host.encode_base64(b"foobar"), "Zm9vYmFy")
+}
+
+///|
+test "percent_decode_path and require_file_uri_path handle spaces and UTF-8 URIs" {
+  assert_eq(
+    @ahp_host.require_file_uri_path("file:///home/user/my%20repo?x=1#top"),
+    "/home/user/my repo",
+  )
+  assert_eq(
+    @ahp_host.require_file_uri_path("file://localhost/tmp/test"),
+    "/tmp/test",
+  )
+  assert_eq(
+    @ahp_host.require_file_uri_path(
+      "vscode-agent-host://127.0.0.1%3A18765/home/a%20b?_ah=xyz",
+    ),
+    "/home/a b",
+  )
+  assert_eq(
+    @ahp_host.require_file_uri_path(
+      "file:///tmp/%E4%B8%AD%E6%96%87%E6%96%87%E4%BB%B6.txt",
+    ),
+    "/tmp/中文文件.txt",
+  )
+  assert_eq(
+    @ahp_host.require_file_uri_path("file:///tmp/%F0%9F%9A%80/demo%201.md"),
+    "/tmp/🚀/demo 1.md",
+  )
+}

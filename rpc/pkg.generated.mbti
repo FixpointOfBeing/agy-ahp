@@ -4,7 +4,6 @@ package "fixpointofbeing/agy-ahp/rpc"
 import {
   "moonbitlang/async/aqueue",
   "moonbitlang/async/io",
-  "moonbitlang/async/websocket",
   "moonbitlang/core/json",
   "moonbitstack/moonjrpc",
   "moonbitstack/moonjrpc/peer",
@@ -75,7 +74,6 @@ pub async fn Endpoint::call(Self, String, params? : @json.Json, timeout_ms? : In
 pub fn Endpoint::from_frames(&@peer.Frames, timeout_ms? : Int32?) -> Self
 pub fn Endpoint::from_lines(&@io.Reader, &@io.Writer, limit? : Int32, timeout_ms? : Int32?) -> Self
 pub fn Endpoint::from_memory(MemoryFrames, timeout_ms? : Int32?) -> Self
-pub fn Endpoint::from_websocket(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit, timeout_ms? : Int32?) -> Self
 pub async fn Endpoint::notify(Self, String, params? : @json.Json) -> Unit
 pub async fn Endpoint::run(Self, on_request? : async (String, @json.Json?) -> @json.Json, on_notify? : async (String, @json.Json?) -> Unit) -> Unit
 
@@ -87,16 +85,6 @@ pub fn MemoryFrames::close(Self) -> Unit
 pub async fn MemoryFrames::recv_raw(Self) -> String?
 pub async fn MemoryFrames::send_raw(Self, String) -> Unit
 pub impl @peer.Frames for MemoryFrames
-
-pub struct WsFrames {
-  conn : @websocket.Conn
-  on_recv : ((String) -> Unit)?
-  on_send : ((String) -> Unit)?
-}
-pub fn WsFrames::new(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit) -> Self
-pub async fn WsFrames::read(Self) -> String?
-pub async fn WsFrames::write(Self, String) -> Unit
-pub impl @peer.Frames for WsFrames
 
 // Type aliases
 

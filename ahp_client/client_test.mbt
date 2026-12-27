@@ -1,7 +1,7 @@
 ///|
 /// 验证传输无关的 `AhpClient` SDK 可通过纯强类型 API 驱动完整对话并配合 `@ahp.reduce_chat` 还原本地状态镜像。
 async test "AhpClient drives initialize, create_session, subscribe, start_turn, and local reducer mirror" {
-  let host = @bridge.AhpHost::new_mock(
+  let host = @ahp_host.AhpHost::new_mock(
     default_directory="file:///workspace",
     mock_chunk_delay_ms=0,
   )

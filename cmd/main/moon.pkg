@@ -1,9 +1,10 @@
-// CLI entrypoint for agy-ahp (M1: Mock AHP Host with raw JSON-RPC wire-tap logging).
+// CLI entrypoint for agy-ahp (ACP v1 to AHP 1.2.0 WebSocket bridge).
 
 import {
   "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/ahp_host",
+  "fixpointofbeing/agy-ahp/ahp_ws",
   "fixpointofbeing/agy-ahp/bridge",
-  "fixpointofbeing/agy-ahp/server",
   "moonbitlang/core/env",
 }
 
