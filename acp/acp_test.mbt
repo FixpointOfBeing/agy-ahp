@@ -370,3 +370,73 @@ async test "AcpClient works over OS pipe NDJSON lines framing" {
     group.return_immediately(())
   })
 }
+
+///|
+test "parse_session_notification handles tool_call, config_option_update, mode, and session_info" {
+  let tc = @acp.parse_session_notification(
+    Some(
+      Json::object({
+        "sessionId": Json::string("s1"),
+        "update": Json::object({
+          "sessionUpdate": Json::string("tool_call"),
+          "toolCallId": Json::string("tc-9"),
+          "name": Json::string("read_file"),
+          "title": Json::string("Read README"),
+          "status": Json::string("pending"),
+        }),
+      }),
+    ),
+  )
+  assert_true(tc is Some({ update: @acp.SessionUpdate::ToolCall(_), .. }))
+
+  let mode = @acp.parse_session_notification(
+    Some(
+      Json::object({
+        "sessionId": Json::string("s1"),
+        "update": Json::object({
+          "sessionUpdate": Json::string("current_mode_update"),
+          "currentModeId": Json::string("plan"),
+        }),
+      }),
+    ),
+  )
+  assert_eq(
+    mode,
+    Some(@acp.SessionNotification::{
+      session_id: "s1",
+      update: @acp.SessionUpdate::CurrentModeUpdate("plan"),
+    }),
+  )
+
+  let info = @acp.parse_session_notification(
+    Some(
+      Json::object({
+        "sessionId": Json::string("s1"),
+        "update": Json::object({
+          "sessionUpdate": Json::string("session_info_update"),
+          "title": Json::string("Refactor parser"),
+        }),
+      }),
+    ),
+  )
+  assert_eq(
+    info,
+    Some(@acp.SessionNotification::{
+      session_id: "s1",
+      update: @acp.SessionUpdate::SessionInfoUpdate(Some("Refactor parser")),
+    }),
+  )
+}
+
+///|
+test "parse_permission_request rejects missing required fields with ProtocolError" {
+  let failed : Bool = try {
+    let _ = @acp.parse_permission_request(
+      Some(Json::object({ "sessionId": Json::string("s1") })),
+    )
+    false
+  } catch {
+    @acp.ProtocolError(_) => true
+  }
+  assert_true(failed)
+}

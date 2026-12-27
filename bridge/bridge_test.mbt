@@ -698,3 +698,160 @@ async test "resourceRead reads UTF-8 and Base64 files and rejects directories or
     assert_eq(bad_enc.code, @rpc.invalid_params)
   })
 }
+
+///|
+async test "two subscribed clients both receive broadcast actions for the same chat" {
+  let host = @bridge.AhpHost::new_mock(
+    default_directory="file:///workspace",
+    mock_chunk_delay_ms=0,
+  )
+  let (c1_frames, s1_frames) = @rpc.memory_frames_pair()
+  let (c2_frames, s2_frames) = @rpc.memory_frames_pair()
+  let c1 = @rpc.Endpoint::from_memory(c1_frames, timeout_ms=Some(2000))
+  let s1 = @rpc.Endpoint::from_memory(s1_frames, timeout_ms=Some(2000))
+  let c2 = @rpc.Endpoint::from_memory(c2_frames, timeout_ms=Some(2000))
+  let s2 = @rpc.Endpoint::from_memory(s2_frames, timeout_ms=Some(2000))
+  let c2_notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(
+    kind=Unbounded,
+  )
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(s1) })
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(s2) })
+    group.spawn_bg(no_wait=true, async fn() { c1.run() })
+    group.spawn_bg(no_wait=true, async fn() {
+      c2.run(
+        on_notify=(meth, params) => {
+          let _ = c2_notices.try_put((meth, params))
+        },
+      )
+    })
+
+    let _ = do_initialize(c1, initial_subscriptions=[])
+    let _ = do_initialize(c2, initial_subscriptions=[])
+    let _ = c1.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/shared") }),
+    )
+    let sub_s = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/shared") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    let _ = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    let _ = c2.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+
+    // c1 发起对话，验证旁观客户端 c2 收到完整的 turnStarted → delta → turnComplete 广播
+    c1.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(1.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string("shared-turn-1"),
+          "startedAt": Json::string("2026-12-27T16:00:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("sync check"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+          }),
+        }),
+      }),
+    )
+
+    let mut saw_start = false
+    let mut saw_delta = false
+    let mut saw_done = false
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "action" {
+        match extract_action_type(params) {
+          Some("chat/turnStarted") => saw_start = true
+          Some("chat/delta") => saw_delta = true
+          Some("chat/turnComplete") => {
+            saw_done = true
+            break
+          }
+          _ => ()
+        }
+      }
+    }
+    assert_true(saw_start && saw_delta && saw_done)
+
+    c1_frames.close()
+    s1_frames.close()
+    c2_frames.close()
+    s2_frames.close()
+    group.return_immediately(())
+  })
+}
+
+///|
+async test "second chat/turnStarted while turn is active returns rejectionReason" {
+  with_mock_host_and_notices(mock_chunk_delay_ms=40, async fn(client, notices) {
+    let _ = do_initialize(client, initial_subscriptions=[])
+    let _ = client.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/busy") }),
+    )
+    let sub_s = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/busy") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    client.notify(
+      "unsubscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/busy") }),
+    )
+    let _ = client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+
+    let make_start = fn(tid : String, seq : Double) {
+      Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(seq),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string(tid),
+          "startedAt": Json::string("2026-12-27T16:00:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("hello"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+          }),
+        }),
+      })
+    }
+    client.notify("dispatchAction", params=make_start("t-first", 1.0))
+    client.notify("dispatchAction", params=make_start("t-second", 2.0))
+
+    let mut saw_rejection = false
+    for ;; {
+      let (_, params) = notices.get()
+      if params is Some(Object(env_o)) &&
+        env_o.get("rejectionReason") is Some(String(reason)) {
+        assert_true(reason.contains("already active"))
+        saw_rejection = true
+        break
+      }
+    }
+    assert_true(saw_rejection)
+  })
+}

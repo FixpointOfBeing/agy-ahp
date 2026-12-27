@@ -510,3 +510,268 @@ test "percent_decode_path and require_file_uri_path handle spaces and wrapped UR
     "/home/a b",
   )
 }
+
+///|
+async test "ACP bridge skips redundant set_config_option and switches only when model changes" {
+  let host = AhpHost::new_mock(default_directory="file:///workspace")
+  let (ahp_c, ahp_s) = @rpc.memory_frames_pair()
+  let ahp_client = @rpc.Endpoint::from_memory(ahp_c, timeout_ms=Some(2000))
+  let ahp_server = @rpc.Endpoint::from_memory(ahp_s, timeout_ms=Some(2000))
+  let (acp_c, acp_s) = @rpc.memory_frames_pair()
+  let acp_client = @acp.AcpClient::from_endpoint(
+    @rpc.Endpoint::from_memory(acp_c, timeout_ms=Some(2000)),
+  )
+  let acp_server = @rpc.Endpoint::from_memory(acp_s, timeout_ms=Some(2000))
+
+  let notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(kind=Unbounded)
+  let model_switches : Array[String] = []
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(ahp_server) })
+    group.spawn_bg(no_wait=true, async fn() {
+      ahp_client.run(
+        on_notify=(meth, params) => { let _ = notices.try_put((meth, params)) },
+      )
+    })
+    group.spawn_bg(no_wait=true, async fn() { acp_client.run() })
+    group.spawn_bg(no_wait=true, async fn() {
+      acp_server.run(
+        on_request=(meth, params) => {
+          match meth {
+            "session/set_config_option" => {
+              if params is Some(Object(o)) &&
+                o.get("value") is Some(String(v)) {
+                model_switches.push(v)
+              }
+              Json::object({ "configOptions": Json::array([]) })
+            }
+            "session/prompt" =>
+              Json::object({ "stopReason": Json::string("end_turn") })
+            _ => @rpc.method_not_found_error(meth)
+          }
+        },
+      )
+    })
+
+    let _ = ahp_client.call(
+      "initialize",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "clientId": Json::string("wb-model"),
+        "protocolVersions": Json::array([Json::string("1.0.0")]),
+      }),
+    )
+    let _ = ahp_client.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/wb-m") }),
+    )
+    let sub_s = ahp_client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/wb-m") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    let _ = ahp_client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    guard host.chats.get(chat_uri) is Some(chat_rec) else {
+      abort("missing chat")
+    }
+    chat_rec.acp_session = Some(AcpChatSession::{
+      client: acp_client,
+      acp_session_id: "acp-m1",
+      markdown_part_id: None,
+      reasoning_part_id: None,
+      model_config_id: Some("model"),
+      current_model_id: Some("gemini-4-neon"),
+      tool_titles: {},
+      tool_inputs: {},
+      started_tools: Set([]),
+      running_tools: Set([]),
+      pending_permissions: {},
+    })
+
+    // Turn 1：请求当前相同模型 gemini-4-neon → 不应触发 set_config_option
+    ahp_client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(1.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string("tm-1"),
+          "startedAt": Json::string("2026-12-27T16:00:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("same model"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+            "model": Json::object({ "id": Json::string("gemini-4-neon") }),
+          }),
+        }),
+      }),
+    )
+    for ;; {
+      let (_, p) = notices.get()
+      if p is Some(Object(e)) &&
+        e.get("action") is Some(Object(a)) &&
+        a.get("type") == Some(Json::string("chat/turnComplete")) {
+        break
+      }
+    }
+    assert_eq(model_switches, [])
+
+    // Turn 2：切换到新模型 claude-sonnet-5-5 → 触发一次 set_config_option
+    ahp_client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(2.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string("tm-2"),
+          "startedAt": Json::string("2026-12-27T16:01:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("new model"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+            "model": Json::object({ "id": Json::string("claude-sonnet-5-5") }),
+          }),
+        }),
+      }),
+    )
+    for ;; {
+      let (_, p) = notices.get()
+      if p is Some(Object(e)) &&
+        e.get("action") is Some(Object(a)) &&
+        a.get("type") == Some(Json::string("chat/turnComplete")) {
+        break
+      }
+    }
+    assert_eq(model_switches, ["claude-sonnet-5-5"])
+
+    ahp_c.close()
+    ahp_s.close()
+    acp_c.close()
+    acp_s.close()
+    group.return_immediately(())
+  })
+}
+
+///|
+async test "ACP bridge maps prompt RPC failure to chat/error and Error status" {
+  let host = AhpHost::new_mock(default_directory="file:///workspace")
+  let (ahp_c, ahp_s) = @rpc.memory_frames_pair()
+  let ahp_client = @rpc.Endpoint::from_memory(ahp_c, timeout_ms=Some(2000))
+  let ahp_server = @rpc.Endpoint::from_memory(ahp_s, timeout_ms=Some(2000))
+  let (acp_c, acp_s) = @rpc.memory_frames_pair()
+  let acp_client = @acp.AcpClient::from_endpoint(
+    @rpc.Endpoint::from_memory(acp_c, timeout_ms=Some(2000)),
+  )
+  let acp_server = @rpc.Endpoint::from_memory(acp_s, timeout_ms=Some(2000))
+  let notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(kind=Unbounded)
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(ahp_server) })
+    group.spawn_bg(no_wait=true, async fn() {
+      ahp_client.run(
+        on_notify=(meth, params) => { let _ = notices.try_put((meth, params)) },
+      )
+    })
+    group.spawn_bg(no_wait=true, async fn() { acp_client.run() })
+    group.spawn_bg(no_wait=true, async fn() {
+      acp_server.run(
+        on_request=(meth, _params) => {
+          match meth {
+            "session/prompt" =>
+              @rpc.rpc_error(@rpc.internal_error, "upstream quota exceeded")
+            _ => @rpc.method_not_found_error(meth)
+          }
+        },
+      )
+    })
+
+    let _ = ahp_client.call(
+      "initialize",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "clientId": Json::string("wb-err"),
+        "protocolVersions": Json::array([Json::string("1.0.0")]),
+      }),
+    )
+    let _ = ahp_client.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/wb-err") }),
+    )
+    let sub_s = ahp_client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/wb-err") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    let _ = ahp_client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    guard host.chats.get(chat_uri) is Some(chat_rec) else {
+      abort("missing chat")
+    }
+    chat_rec.acp_session = Some(AcpChatSession::{
+      client: acp_client,
+      acp_session_id: "acp-err",
+      markdown_part_id: None,
+      reasoning_part_id: None,
+      model_config_id: None,
+      current_model_id: None,
+      tool_titles: {},
+      tool_inputs: {},
+      started_tools: Set([]),
+      running_tools: Set([]),
+      pending_permissions: {},
+    })
+
+    ahp_client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(1.0),
+        "action": Json::object({
+          "type": Json::string("chat/turnStarted"),
+          "turnId": Json::string("t-err-1"),
+          "startedAt": Json::string("2026-12-27T16:02:00.000Z"),
+          "message": Json::object({
+            "text": Json::string("trigger error"),
+            "origin": Json::object({ "kind": Json::string("user") }),
+          }),
+        }),
+      }),
+    )
+
+    let mut saw_error = false
+    for ;; {
+      let (_, p) = notices.get()
+      if p is Some(Object(e)) &&
+        e.get("action") is Some(Object(a)) &&
+        a.get("type") == Some(Json::string("chat/error")) {
+        saw_error = true
+        break
+      }
+    }
+    assert_true(saw_error)
+    assert_eq(chat_rec.state.status, @ahp.status_error)
+    assert_eq(chat_rec.state.turns.length(), 1)
+    assert_eq(chat_rec.state.turns[0].state, @ahp.TurnState::Error)
+
+    ahp_c.close()
+    ahp_s.close()
+    acp_c.close()
+    acp_s.close()
+    group.return_immediately(())
+  })
+}
