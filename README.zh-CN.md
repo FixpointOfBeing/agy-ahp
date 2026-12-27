@@ -2,105 +2,81 @@
 
 [English](README.md) | 简体中文
 
-基于 [MoonBit](https://www.moonbitlang.com/)（Native 原生目标）编写的轻量级 [Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) 服务端与 **ACP v1 → AHP 1.2.0** 协议桥接器，让 **VS Code Agents Window**（`code --agents`）及其他 AHP 1.x 客户端可以直接连接 **Google Antigravity**（`agy acp`）或任意兼容 [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) 的 AI 编程助手。
+基于 [MoonBit](https://www.moonbitlang.com/) 实现的轻量级 [Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK 与 **ACP v1 → AHP 1.2.0** 协议桥接器，同时提供两层能力：
 
-## 核心特性
+1. **开箱即用的 `agy-ahp` 桥接服务**：编译为单文件原生可执行程序，让 **VS Code Agents Window**（`code --agents`）直接连接 **Google Antigravity**（`agy acp`）或任意兼容 [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) 的 AI 编程助手。
+2. **可复用的 MoonBit AHP 1.2.0 SDK（`ahp` · `ahp_client` · `ahp_host` · `ahp_ws`）**：对标官方 Rust SDK（`ahp-types` · `ahp` · `ahp-ws`）的分层设计，提供零 I/O 强类型编解码与纯 Reducer、传输无关的异步 Client SDK、传输无关的异步 Host SDK（`TurnContext`）及 WebSocket 传输适配层，方便第三方 MoonBit 项目快速编写自己的 AHP 客户端或 Agent Host。
 
-- **原生单文件二进制**：基于 MoonBit Native 与 `moonbitlang/async` 实现（零 C FFI，运行时无需 Node.js / Python 环境）。
-- **AHP 1.2.0 协议库（`ahp/`）**：
-  - 严格 SemVer 协议版本协商（通过官方全部 24 条版本协商测试用例）。
-  - 纯函数不可变 Reducer 状态机（`reduce_root` / `reduce_session` / `reduce_chat`），保证实时广播事件流与随时重新 `subscribe` 拉取的快照 100% 一致。
-- **通用 ACP v1 客户端（`acp/`）**：
-  - 支持基于 stdio NDJSON 的 JSON-RPC 2.0 通信（`initialize`、`authenticate`、`session/new`、`session/close`、`session/prompt`、`session/cancel`、`session/set_config_option`、`session/set_model`、`session/set_mode`）。
-  - 同时兼容现代 `configOptions` 与旧式 `models` / `modes` 字段。
-  - 支持双向服务端反向请求 `session/request_permission` 工具权限审批。
-- **低延迟共享 ACP 宿主（`bridge/`）**：
-  - 服务启动后后台预热共享 `agy acp` 常驻进程并支持多会话复用（将 `createSession` 冷启动耗时从 ~6s 降至 ~100–200ms）。
-  - 完整流式映射 Markdown 回复（`chat/delta`）、思考过程（`chat/reasoning`）、工具调用全生命周期（`chat/toolCallStart` / `Ready` / `Confirmed` / `Complete`）、Token 用量（`chat/usage`）与会话标题更新（`session/titleChanged`）。
-  - 自动通过 `root/agentsChanged` 同步模型列表，并通过 `resolveSessionConfig` 与 `session/configChanged` 透出及双向同步非模型配置项（如 `mode` 工作模式、`thought_level` 思考强度）。
-  - 提供只读工作区资源接口（`resourceResolve`、`resourceList`、`resourceRead`，支持 UTF-8 / Base64 编码、MIME 识别、UTF-8 多字节百分号路径解码及 `vscode-agent-host://` URI 解包）。
-  - 内置独立的 `--mock` 流式模拟后端（`bridge/mock_backend.mbt`），便于离线调试与演示。
-- **HTTP 与 WebSocket 服务（`server/`）**：
-  - 提供 `GET /healthz` 健康检查与 `/ahp` WebSocket 端点，支持可选的 `Authorization: Bearer <token>` 或 `?token=<token>` 鉴权以及毫秒级时间戳抓包日志。
-
-## 架构总览
+## 架构与子包划分
 
 ```text
-VS Code Agents Window (AHP 1.2.0 Client)
-        │  JSON-RPC 2.0 over WebSocket (ws://127.0.0.1:8765/ahp)
+VS Code Agents Window / AHP Client
+        │  JSON-RPC 2.0 over WebSocket (ws://127.0.0.1:18765/ahp)
         ▼
-  agy-ahp (MoonBit Native)
-    ├── rpc/        传输无关的 JSON-RPC 2.0 Endpoint（WebSocket / stdio Lines / Memory）与 AHP 错误码
-    ├── ahp/        AHP 1.2.0 线协议类型、SemVer 协商、UTC ISO-8601 格式化与纯 Reducer 状态机
-    ├── acp/        通用 ACP v1 stdio NDJSON 客户端（含双向工具权限审批）
-    ├── bridge/     AhpHost 状态宿主、ACP 桥接、只读工作区资源接口与独立 Mock 后端
-    ├── server/     HTTP /healthz + WebSocket /ahp 服务（含可选鉴权与抓包日志回调）
-    └── cmd/main/   CLI 入口（默认对接 `agy acp`）
+  agy-ahp (MoonBit)
+    ├── ahp/          零 I/O 纯协议层：AHP 1.2.0 双向强类型（to_json + from_json）、错误码、SemVer 协商与纯 Reducers
+    ├── ahp_client/   传输无关的异步 AHP 客户端 SDK
+    ├── ahp_host/     传输无关的异步 AHP 服务端 Host SDK（TurnContext 自定义 Agent 接口、多端广播与只读资源 API）
+    ├── ahp_ws/       WebSocket 传输适配层（客户端 with_ws_client 一行建连 + 服务端 AhpServer /healthz & /ahp）
+    ├── rpc/          无网络依赖的 JSON-RPC 2.0 Endpoint（基于 @peer.Frames：内存 / stdio 按行流 / 自定义帧）
+    ├── acp/          通用 ACP v1 stdio NDJSON 客户端（含双向工具权限请求）
+    ├── bridge/       ACP v1 -> AhpHost 适配器（后台预热共享常驻 ACP 进程与多会话复用）
+    └── cmd/main/     CLI 可执行入口（默认在 127.0.0.1:18765 对接 `agy acp`）
         │  JSON-RPC 2.0 over stdio NDJSON
         ▼
   agy acp (Google Antigravity / 任意 ACP v1 编程 Agent)
 ```
 
-## 环境准备
+## 一键编译安装（`~/.local/bin/agy-ahp`）
 
+前置环境：
 - [MoonBit 工具链](https://www.moonbitlang.com/download/)（`moon` 0.1.x / MoonBit 1.0）
-- [Google Antigravity CLI](https://antigravity.google/)（`$PATH` 中存在已登录的 `agy`），或任意兼容 ACP v1 的 CLI Agent（使用 `--mock` 模式时不需要）
-- 支持 Agents Window 的 VS Code（`code --agents`）
+- [Google Antigravity CLI](https://antigravity.google/)（`$PATH` 中存在已登录的 `agy`），或任意兼容 ACP v1 的 CLI Agent（`--mock` 模式不需要）
 
-## 编译与测试
+运行安装脚本即可自动编译 Native Release 并原子安装至 `~/.local/bin/agy-ahp`：
 
 ```bash
-# 零警告静态检查
+./install.sh
+```
+
+或手动执行静态检查、单元测试与构建：
+
+```bash
 moon check --deny-warn
-
-# 运行全部 54 个测试（覆盖 rpc / ahp / acp / bridge / server，
-# 包含拉起真实模拟 ACP v1 子进程的 WebSocket 端到端测试）
 moon test
-
-# 构建 Native Release 单文件可执行程序
 moon build --release cmd/main
 ```
 
-构建产物位于 `_build/native/release/build/cmd/main/main.exe`。
+## 连接 VS Code Agents Window
 
-## 使用方法
+### 1. 启动服务
 
-### 1. 启动桥接服务
-
-默认模式（自动对接 `agy acp`，监听 `127.0.0.1:8765/ahp`）：
+默认监听 **`127.0.0.1:18765/ahp`**（避开 AnkiConnect 的 `8765` 端口），并在后台自动预热 `agy acp`：
 
 ```bash
-moon run cmd/main
-# 或直接运行编译产物：
-./_build/native/release/build/cmd/main/main.exe
+agy-ahp
 ```
 
-常用启动示例：
+常用启动选项：
 
 ```bash
 # 自定义端口并开启 Bearer / ?token= 鉴权
-./_build/native/release/build/cmd/main/main.exe --port 8766 --token my-secret
+agy-ahp --port 18766 --token my-secret
 
-# 运行内置离线流式 Mock 模式（不启动外部 ACP 子进程）
-./_build/native/release/build/cmd/main/main.exe --mock --port 8766
+# 运行内置离线流式 Mock Host（不启动外部子进程）
+agy-ahp --mock
 
 # 对接其他任意 ACP v1 编程 Agent
-./_build/native/release/build/cmd/main/main.exe \
-  --acp-cmd my-acp-agent \
-  --acp-arg --stdio \
-  --provider my-agent \
-  --name "My ACP Agent"
+agy-ahp --acp-cmd my-acp-agent --acp-arg --stdio --provider my-agent --name "My ACP Agent"
 
 # 关闭原始 JSON-RPC 帧抓包日志
-./_build/native/release/build/cmd/main/main.exe --quiet
+agy-ahp --quiet
 ```
-
-### CLI 参数一览
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `--host <addr>` | `127.0.0.1` | TCP 监听地址 |
-| `--port <port>` | `8765` | TCP 监听端口（传 `0` 自动分配空闲端口） |
+| `--port <port>` | `18765` | TCP 监听端口（传 `0` 自动分配空闲端口） |
 | `--path <path>` | `/ahp` | WebSocket 路径 |
 | `--token <token>` | *（无）* | 可选访问令牌（支持 `Authorization: Bearer <token>` 或 `?token=<token>`） |
 | `--acp-cmd <cmd>` | `agy` | 外部 ACP v1 可执行命令 |
@@ -112,42 +88,108 @@ moon run cmd/main
 | `--quiet` | `false` | 关闭原始 JSON-RPC 帧抓包日志 |
 | `-h`, `--help` | — | 显示帮助信息 |
 
-### 2. 在 VS Code Agents Window 中连接
+### 2. 配置 VS Code
 
-在 VS Code 的 `settings.json` 中添加远程 Agent Host：
+在 VS Code 的 `settings.json` 中添加远程 Agent Host（若启用了 `--token`，补充 `"connectionToken": "my-secret"`）：
 
 ```json
 {
   "chat.remoteAgentHosts": [
     {
-      "address": "127.0.0.1:8765/ahp",
+      "address": "127.0.0.1:18765/ahp",
       "name": "Antigravity (agy-ahp)"
     }
   ]
 }
 ```
 
-如果启动时指定了 `--token my-secret`，在上述配置项中补充 `"connectionToken": "my-secret"` 即可。
-
-然后启动 VS Code Agents Window（如需与其他 AHP 会话隔离测试，可指定独立 `--user-data-dir`）：
+启动 VS Code Agents Window：
 
 ```bash
 code --agents
-# 或使用独立配置目录启动：
+# 或使用独立配置目录隔离测试：
 code --agents --user-data-dir /tmp/vscode-agy-ahp
 ```
 
-可随时通过 `/healthz` 检查服务存活状态：
+健康检查：
 
 ```bash
-curl http://127.0.0.1:8765/healthz
+curl http://127.0.0.1:18765/healthz
 # {"ok":true,"serverSeq":0}
+```
+
+---
+
+## MoonBit AHP SDK 快速上手
+
+在其他 MoonBit 项目中引入依赖：
+
+```bash
+moon add fixpointofbeing/agy-ahp
+```
+
+### 编写自定义 AHP Host（服务端）
+
+引入 `fixpointofbeing/agy-ahp/ahp_host` 与 `fixpointofbeing/agy-ahp/ahp_ws`，约 15 行代码即可将你自己的 MoonBit Agent 暴露给 VS Code Agents 窗口：
+
+```moonbit
+async fn main {
+  let host = @ahp_host.AhpHost::from_turn_handler(
+    provider="my-agent",
+    display_name="My MoonBit Agent",
+    async fn(ctx, req) {
+      ctx.emit_reasoning("正在思考用户请求...")
+      ctx.emit_markdown("你好！收到你的问题：\{req.text}")
+      ctx.emit_usage(input_tokens=12L, output_tokens=18L)
+      ctx.complete()
+    },
+  )
+  let server = @ahp_ws.AhpServer::bind(@ahp_ws.ServerConfig::default(), host)
+  server.run()
+}
+```
+
+`TurnContext` 还内置了交互式工具权限审批（`ctx.request_tool_approval(...)`）、免审批工具执行状态（`ctx.mark_tool_running(...)` / `ctx.complete_tool(...)`）、标题动态刷新（`ctx.set_title(...)`）及中途取消检测（`ctx.is_active()`）。
+
+### 编写 AHP Client（客户端）
+
+引入 `fixpointofbeing/agy-ahp/ahp`、`fixpointofbeing/agy-ahp/ahp_client` 与 `fixpointofbeing/agy-ahp/ahp_ws`（也可通过 `AhpClient::from_endpoint` 运行在内存通道或自定义帧流上）：
+
+```moonbit
+async fn run_client() -> Unit {
+  let actions : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(kind=Unbounded)
+  @ahp_ws.with_ws_client(
+    "ws://127.0.0.1:18765/ahp",
+    on_action=env => { let _ = actions.try_put(env) },
+    async fn(client) {
+      let _ = client.initialize()
+      client.create_session("ahp-session:/demo-1")
+
+      let sess = @ahp.SessionState::from_json(
+        client.subscribe("ahp-session:/demo-1").state,
+      )
+      let chat_uri = sess.default_chat
+      let mut chat = @ahp.ChatState::from_json(client.subscribe(chat_uri).state)
+
+      let _ = client.start_turn(chat_uri, "turn-1", "Hello AHP!")
+      for ;; {
+        let env = actions.get()
+        if env.channel == chat_uri {
+          chat = @ahp.reduce_chat(chat, env.action)
+          if chat.turns.length() == 1 {
+            break
+          }
+        }
+      }
+    },
+  )
+}
 ```
 
 ## 协议支持范围
 
 - **已支持**：`ping`、`initialize`（SemVer 协商）、`reconnect`（快照恢复）、`subscribe`（遇到 `flowControl` 提议按规范优雅回退普通投递）、`unsubscribe`、`listSessions`、`createSession`、`disposeSession`、`fetchTurns`、`resolveSessionConfig`、`resourceResolve`、`resourceList`、`resourceRead`、`dispatchAction`（`chat/turnStarted`、`chat/turnCancelled`、`chat/toolCallConfirmed`、`chat/draftChanged`、`chat/isReadChanged`、`session/configChanged`、`session/titleChanged`、`session/activeClientSet`、`session/isReadChanged`、`session/isArchivedChanged`、`root/configChanged`）。
-- **暂不在本期范围（未实现接口按 JSON-RPC 规范返回明确错误）**：SQLite 持久化与断线重连 Replay Buffer、可写文件接口（`resourceWrite`/`Copy`/`Mkdir`）与文件监听、Git Changesets 面板、远程终端（Terminal）及窗口流控。
+- **暂不在本期范围（未实现接口按 JSON-RPC 规范返回明确错误）**：SQLite 持久化与断线重连 Replay Buffer、可写文件接口与文件监听、Git Changesets 面板、远程终端（Terminal）及窗口流控。
 
 ## 开源协议
 
