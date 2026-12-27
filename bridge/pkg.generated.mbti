@@ -1,0 +1,25 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/bridge"
+
+import {
+  "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/rpc",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AhpHost {
+  // private fields
+}
+pub fn AhpHost::new_mock(default_directory? : String, server_version? : String) -> Self
+pub fn AhpHost::root_snapshot(Self) -> @ahp.Snapshot
+pub async fn AhpHost::serve_connection(Self, @rpc.Endpoint) -> Unit
+pub fn AhpHost::server_seq(Self) -> Int64
+pub fn AhpHost::snapshot_for(Self, String) -> @ahp.Snapshot?
+
+// Type aliases
+
+// Traits
