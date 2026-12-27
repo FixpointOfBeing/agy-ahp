@@ -1,0 +1,101 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/ahp_host"
+
+import {
+  "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/rpc",
+  "moonbitlang/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "moonbitstack/moonjrpc",
+}
+
+// Values
+pub fn encode_base64(Bytes) -> String
+
+pub fn file_uri_to_path(String) -> String
+
+pub fn percent_decode_path(String) -> String
+
+pub fn require_file_uri_path(String) -> String raise @moonjrpc.Failed
+
+// Errors
+
+// Types and methods
+pub(all) struct AgentHooks {
+  on_turn : async (TurnContext, TurnRequest) -> Unit
+  on_background_start : (async (@async.TaskGroup[Unit], AhpHost) -> Unit)?
+  on_background_stop : (() -> Unit)?
+  on_session_created : (async (@async.TaskGroup[Unit], AhpHost, String, String, Array[String]?, Map[String, @json.Json]) -> Unit)?
+  on_session_config_changed : (async (String, String, Map[String, @json.Json]) -> Unit)?
+  on_turn_cancelled : (async (String, String) -> Unit)?
+  on_chat_disposed : (async (String) -> Unit)?
+}
+
+pub struct AhpHost {
+  // private fields
+}
+pub fn AhpHost::active_turn_context(Self, String) -> TurnContext?
+pub fn AhpHost::default_directory(Self) -> String?
+pub fn AhpHost::from_turn_handler(async (TurnContext, TurnRequest) -> Unit, provider? : String, display_name? : String, description? : String, models? : Array[@ahp.SessionModelInfo], default_directory? : String, server_name? : String, server_version? : String, on_log? : (String) -> Unit) -> Self
+pub fn AhpHost::log(Self, String) -> Unit
+pub fn AhpHost::new(@ahp.AgentInfo, AgentHooks, default_directory? : String, path_style? : String, server_name? : String, server_version? : String, on_log? : (String) -> Unit) -> Self
+pub fn AhpHost::new_mock(provider? : String, display_name? : String, description? : String, default_directory? : String, server_version? : String, mock_chunk_delay_ms? : Int32, on_log? : (String) -> Unit) -> Self
+pub async fn AhpHost::notify_session_config_changed(Self, String, @json.Json) -> Unit
+pub fn AhpHost::root_snapshot(Self) -> @ahp.Snapshot
+pub async fn AhpHost::serve_connection(Self, @rpc.Endpoint) -> Unit
+pub fn AhpHost::server_seq(Self) -> Int64
+pub fn AhpHost::session_config_defaults(Self) -> Map[String, @json.Json]
+pub fn AhpHost::set_session_config_schema(Self, @json.Json, Map[String, @json.Json]) -> Unit
+pub fn AhpHost::snapshot_for(Self, String) -> @ahp.Snapshot?
+pub async fn AhpHost::update_agent_models(Self, String, Array[@ahp.SessionModelInfo]) -> Unit
+pub async fn AhpHost::update_chat_and_session_title(Self, String, String) -> Unit
+pub async fn AhpHost::with_background_group(Self, async () -> Unit) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ApprovalOutcome {
+  Approved(String?)
+  Denied(String?)
+  Cancelled
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PermissionChoice {
+  id : String
+  label : String
+  is_approve : Bool
+}
+
+pub struct TurnContext {
+  // private fields
+}
+pub async fn TurnContext::cancel(Self) -> Unit
+pub fn TurnContext::chat_channel(Self) -> String
+pub async fn TurnContext::complete(Self) -> Unit
+pub async fn TurnContext::complete_tool(Self, String, Bool, String, output_text? : String) -> Unit
+pub async fn TurnContext::emit_markdown(Self, String) -> Unit
+pub async fn TurnContext::emit_reasoning(Self, String) -> Unit
+pub async fn TurnContext::emit_usage(Self, input_tokens? : Int64, output_tokens? : Int64, used? : Int64, size? : Int64) -> Unit
+pub async fn TurnContext::fail(Self, String, String) -> Unit
+pub fn TurnContext::is_active(Self) -> Bool
+pub async fn TurnContext::mark_tool_running(Self, String, String, String, tool_input? : String) -> Unit
+pub async fn TurnContext::request_tool_approval(Self, String, String, String, Array[PermissionChoice], tool_input? : String) -> ApprovalOutcome
+pub fn TurnContext::session_channel(Self) -> String
+pub async fn TurnContext::set_title(Self, String) -> Unit
+pub async fn TurnContext::start_tool(Self, String, String, String) -> Unit
+pub fn TurnContext::turn_id(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TurnRequest {
+  session_channel : String
+  chat_channel : String
+  turn_id : String
+  started_at : String
+  text : String
+  model_id : String?
+  working_directories : Array[String]?
+}
+
+// Type aliases
+
+// Traits

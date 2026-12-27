@@ -1,0 +1,124 @@
+///|
+/// 演示并验证第三方开发者如何仅用 `AhpHost::from_turn_handler` 编写自定义 MoonBit Agent（含思考、工具权限审批与流式回复），
+/// 并通过 `@ahp_client.AhpClient` 完成全强类型端到端交互。
+async test "Custom MoonBit Agent built with AhpHost::from_turn_handler pairs cleanly with AhpClient" {
+  let host = @ahp_host.AhpHost::from_turn_handler(
+    provider="my-moonbit-agent",
+    display_name="My MoonBit Agent",
+    async fn(ctx, req) {
+      ctx.set_title("Custom: \{req.text}")
+      ctx.emit_reasoning("Checking permission before running tool...")
+
+      let decision = ctx.request_tool_approval(
+        "tc-custom-1",
+        "run_shell",
+        "echo hello",
+        [
+          @ahp_host.PermissionChoice::{
+            id: "allow",
+            label: "Allow",
+            is_approve: true,
+          },
+          @ahp_host.PermissionChoice::{
+            id: "deny",
+            label: "Deny",
+            is_approve: false,
+          },
+        ],
+        tool_input="{\"cmd\":\"echo hello\"}",
+      )
+
+      match decision {
+        Approved(opt_id) => {
+          let chosen = opt_id.unwrap_or("none")
+          ctx.complete_tool(
+            "tc-custom-1",
+            true,
+            "echo hello",
+            output_text="hello (\{chosen})",
+          )
+          ctx.emit_markdown("Approved and executed for: ")
+          ctx.emit_markdown(req.text)
+          ctx.emit_usage(input_tokens=42L, output_tokens=15L)
+          ctx.complete()
+        }
+        _ => ctx.fail("denied", "tool execution was not approved")
+      }
+    },
+  )
+
+  let (c_frames, s_frames) = @rpc.memory_frames_pair()
+  let client = @ahp_client.AhpClient::from_endpoint(
+    @rpc.Endpoint::from_memory(c_frames, timeout_ms=Some(2000)),
+    client_id="custom-client",
+  )
+  let server_ep = @rpc.Endpoint::from_memory(s_frames, timeout_ms=Some(2000))
+  let actions : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
+    kind=Unbounded,
+  )
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(server_ep) })
+    group.spawn_bg(no_wait=true, async fn() {
+      client.run(on_action=env => { let _ = actions.try_put(env) })
+    })
+
+    let init_res = client.initialize()
+    let root = @ahp.RootState::from_json(init_res.snapshots[0].state)
+    assert_eq(root.agents[0].provider, "my-moonbit-agent")
+
+    client.create_session(
+      "my-moonbit-agent:/s1",
+      provider="my-moonbit-agent",
+    )
+    let sess = @ahp.SessionState::from_json(
+      client.subscribe("my-moonbit-agent:/s1").state,
+    )
+    let chat_uri = sess.default_chat
+    let mut chat_state = @ahp.ChatState::from_json(
+      client.subscribe(chat_uri).state,
+    )
+
+    let _ = client.start_turn(chat_uri, "t-1", "ship SDK")
+
+    let mut ready_seen = 0
+    for ;; {
+      let env = actions.get()
+      if env.channel == chat_uri {
+        chat_state = @ahp.reduce_chat(chat_state, env.action)
+        if env.action is Object(act) &&
+          act.get("type") is Some(String(kind)) {
+          if kind == "chat/toolCallReady" {
+            ready_seen += 1
+            assert_eq(chat_state.status, @ahp.status_input_needed)
+            let _ = client.confirm_tool_call(
+              chat_uri,
+              "t-1",
+              "tc-custom-1",
+              true,
+              selected_option_id="allow",
+            )
+          } else if kind == "chat/turnComplete" {
+            break
+          }
+        }
+      }
+    }
+
+    assert_eq(ready_seen, 1)
+    assert_eq(chat_state.status, @ahp.status_idle)
+    assert_eq(chat_state.turns.length(), 1)
+    assert_eq(chat_state.turns[0].response_parts.length(), 3)
+    assert_eq(
+      chat_state.turns[0].response_parts[2],
+      @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+        id: "part-2",
+        content: "Approved and executed for: ship SDK",
+      }),
+    )
+
+    c_frames.close()
+    s_frames.close()
+    group.return_immediately(())
+  })
+}

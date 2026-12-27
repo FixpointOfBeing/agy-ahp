@@ -1,0 +1,456 @@
+///|
+/// 传输无关的 AHP 1.2.0 服务端状态宿主（`AhpHost`）。
+///
+/// 负责协议握手、多客户端频道订阅、单调 `serverSeq` 分配、纯 Reducer 快照同步与工作区只读资源探查。
+/// 任何自定义 Agent 只需通过 `AhpHost::from_turn_handler` 或 `AhpHost::new` 挂载回调即可对外提供 AHP 服务。
+
+///|
+/// 自定义 Agent 接入 `AhpHost` 的生命周期钩子集合。
+/// - 简单无状态 Agent 只需使用 `AhpHost::from_turn_handler` 提供 `on_turn`；
+/// - 复杂有状态后端（如常驻 ACP 子进程池）可按需提供会话创建/配置变更/取消/销毁钩子。
+pub(all) struct AgentHooks {
+  on_turn : async (TurnContext, TurnRequest) -> Unit
+  on_background_start : (async (@async.TaskGroup[Unit], AhpHost) -> Unit)?
+  on_background_stop : (() -> Unit)?
+  on_session_created : (async (
+    @async.TaskGroup[Unit],
+    AhpHost,
+    String,
+    String,
+    Array[String]?,
+    Map[String, Json],
+  ) -> Unit)?
+  on_session_config_changed : (async (String, String, Map[String, Json]) -> Unit)?
+  on_turn_cancelled : (async (String, String) -> Unit)?
+  on_chat_disposed : (async (String) -> Unit)?
+}
+
+///|
+priv struct ConnectedClient {
+  endpoint : @rpc.Endpoint
+  mut initialized : Bool
+  mut client_id : String
+  subscriptions : Set[String]
+}
+
+///|
+priv struct SessionRecord {
+  resource : String
+  created_at : String
+  mut modified_at : String
+  mut state : @ahp.SessionState
+}
+
+///|
+priv struct ChatRecord {
+  resource : String
+  session_resource : String
+  mut state : @ahp.ChatState
+  mut active_ctx : TurnContext?
+}
+
+///|
+pub struct AhpHost {
+  priv mut server_seq : Int64
+  priv server_info : @ahp.ServerInfo
+  priv mut root_state : @ahp.RootState
+  priv default_directory : String?
+  priv path_style : String?
+  priv hooks : AgentHooks
+  priv on_log : ((String) -> Unit)?
+  priv mut bg_group : @async.TaskGroup[Unit]?
+  priv mut session_config_schema : Json
+  priv mut session_config_defaults : Map[String, Json]
+  priv mut next_conn_id : Int
+  priv mut next_chat_seq : Int
+  priv mut next_part_seq : Int
+  priv clients : Map[Int, ConnectedClient]
+  priv sessions : Map[String, SessionRecord]
+  priv chats : Map[String, ChatRecord]
+}
+
+///|
+/// 使用完整 `AgentHooks` 创建 `AhpHost`。
+pub fn AhpHost::new(
+  agent : @ahp.AgentInfo,
+  hooks : AgentHooks,
+  default_directory? : String,
+  path_style~ : String = "posix",
+  server_name~ : String = "agy-ahp",
+  server_version~ : String = "0.1.0",
+  on_log? : (String) -> Unit,
+) -> AhpHost {
+  AhpHost::{
+    server_seq: 0L,
+    server_info: @ahp.ServerInfo::{ name: server_name, version: server_version },
+    root_state: @ahp.RootState::{ agents: [agent], active_sessions: 0 },
+    default_directory,
+    path_style: Some(path_style),
+    hooks,
+    on_log,
+    bg_group: None,
+    session_config_schema: Json::object({
+      "type": Json::string("object"),
+      "properties": Json::object({}),
+    }),
+    session_config_defaults: {},
+    next_conn_id: 1,
+    next_chat_seq: 1,
+    next_part_seq: 1,
+    clients: {},
+    sessions: {},
+    chats: {},
+  }
+}
+
+///|
+/// 最简入口：只需提供一个 `async (TurnContext, TurnRequest) -> Unit` 函数即可创建完整的 `AhpHost`。
+pub fn AhpHost::from_turn_handler(
+  on_turn : async (TurnContext, TurnRequest) -> Unit,
+  provider~ : String = "custom",
+  display_name~ : String = "Custom MoonBit Agent",
+  description~ : String = "Custom AHP Agent powered by MoonBit",
+  models? : Array[@ahp.SessionModelInfo],
+  default_directory? : String,
+  server_name~ : String = "agy-ahp",
+  server_version~ : String = "0.1.0",
+  on_log? : (String) -> Unit,
+) -> AhpHost {
+  let model_list = match models {
+    Some(m) if m.length() > 0 => m
+    _ => [@ahp.SessionModelInfo::{ id: "default", provider, name: "Default" }]
+  }
+  let agent = @ahp.AgentInfo::{
+    provider,
+    display_name,
+    description,
+    models: model_list,
+  }
+  let hooks = AgentHooks::{
+    on_turn,
+    on_background_start: None,
+    on_background_stop: None,
+    on_session_created: None,
+    on_session_config_changed: None,
+    on_turn_cancelled: None,
+    on_chat_disposed: None,
+  }
+  AhpHost::new(
+    agent,
+    hooks,
+    default_directory?,
+    server_name~,
+    server_version~,
+    on_log?,
+  )
+}
+
+///|
+/// 在宿主级结构化并发作用域中运行 `body`（供常驻子进程预热与跨连接后台任务挂载）。
+pub async fn AhpHost::with_background_group(
+  self : AhpHost,
+  body : async () -> Unit,
+) -> Unit {
+  @async.with_task_group(async fn(group) {
+    self.bg_group = Some(group)
+    defer {
+      if self.hooks.on_background_stop is Some(stop_fn) {
+        stop_fn()
+      }
+      self.bg_group = None
+    }
+    if self.hooks.on_background_start is Some(start_fn) {
+      group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+        start_fn(group, self)
+      })
+    }
+    body()
+  })
+}
+
+///|
+pub fn AhpHost::log(self : AhpHost, msg : String) -> Unit {
+  if self.on_log is Some(cb) {
+    cb(msg)
+  }
+}
+
+///|
+pub fn AhpHost::default_directory(self : AhpHost) -> String? {
+  self.default_directory
+}
+
+///|
+pub fn AhpHost::server_seq(self : AhpHost) -> Int64 {
+  self.server_seq
+}
+
+///|
+/// 获取指定 `ahp-chat:` 频道当前进行中 Turn 的 `TurnContext`（供外部异步事件源如共享 ACP 读循环路由事件）。
+pub fn AhpHost::active_turn_context(
+  self : AhpHost,
+  chat_channel : String,
+) -> TurnContext? {
+  match self.chats.get(chat_channel) {
+    Some(chat) => chat.active_ctx
+    None => None
+  }
+}
+
+///|
+/// 动态更新指定 `provider` 的可选模型列表，若发生变更则自动广播 `root/agentsChanged`。
+pub async fn AhpHost::update_agent_models(
+  self : AhpHost,
+  provider : String,
+  models : Array[@ahp.SessionModelInfo],
+) -> Unit {
+  if models.length() == 0 {
+    return
+  }
+  let next_agents = self.root_state.agents.copy()
+  let mut changed = false
+  for i = 0; i < next_agents.length(); i = i + 1 {
+    let agent = next_agents[i]
+    if agent.provider == provider && agent.models != models {
+      next_agents[i] = @ahp.AgentInfo::{ ..agent, models }
+      changed = true
+      break
+    }
+  }
+  if changed {
+    self.apply_and_broadcast_action(
+      @ahp.root_channel,
+      @ahp.action_root_agents_changed(next_agents),
+    )
+  }
+}
+
+///|
+/// 设置 `resolveSessionConfig` 与新建会话使用的配置表单 Schema 及默认值映射。
+pub fn AhpHost::set_session_config_schema(
+  self : AhpHost,
+  schema : Json,
+  defaults : Map[String, Json],
+) -> Unit {
+  self.session_config_schema = schema
+  self.session_config_defaults = defaults
+}
+
+///|
+pub fn AhpHost::session_config_defaults(self : AhpHost) -> Map[String, Json] {
+  self.session_config_defaults
+}
+
+///|
+/// 更新指定 `chat_channel` 及其所属会话的标题并广播给所有订阅者。
+pub async fn AhpHost::update_chat_and_session_title(
+  self : AhpHost,
+  chat_channel : String,
+  title : String,
+) -> Unit {
+  guard self.chats.get(chat_channel) is Some(chat) else { return }
+  chat.state.title = title
+  if self.sessions.get(chat.session_resource) is Some(session) {
+    session.modified_at = now_iso()
+    self.apply_and_broadcast_action(
+      session.resource,
+      @ahp.action_session_title_changed(title),
+    )
+  }
+  self.sync_chat_summary(chat)
+}
+
+///|
+/// 从服务端主动同步某条 `chat_channel` 所属会话的配置变更（如底层 Agent 主动切换了 `mode`）。
+pub async fn AhpHost::notify_session_config_changed(
+  self : AhpHost,
+  chat_channel : String,
+  config_patch : Json,
+) -> Unit {
+  guard self.chats.get(chat_channel) is Some(chat) else { return }
+  if self.sessions.get(chat.session_resource) is Some(session) {
+    self.apply_and_broadcast_action(
+      session.resource,
+      @ahp.action_session_config_changed(config_patch),
+    )
+  }
+}
+
+///|
+fn now_ms() -> Int64 {
+  @env.now().reinterpret_as_int64()
+}
+
+///|
+fn now_iso() -> String {
+  @ahp.format_iso8601_utc(now_ms())
+}
+
+///|
+fn AhpHost::alloc_part_id(self : AhpHost, prefix : String) -> String {
+  let id = "\{prefix}-\{self.next_part_seq}"
+  self.next_part_seq += 1
+  id
+}
+
+///|
+fn AhpHost::bump_seq(self : AhpHost) -> Int64 {
+  self.server_seq += 1L
+  self.server_seq
+}
+
+///|
+pub fn AhpHost::root_snapshot(self : AhpHost) -> @ahp.Snapshot {
+  @ahp.Snapshot::{
+    resource: @ahp.root_channel,
+    state: self.root_state.to_json(),
+    from_seq: self.server_seq,
+  }
+}
+
+///|
+pub fn AhpHost::snapshot_for(self : AhpHost, channel : String) -> @ahp.Snapshot? {
+  if channel == @ahp.root_channel {
+    return Some(self.root_snapshot())
+  }
+  if self.sessions.get(channel) is Some(session) {
+    return Some(@ahp.Snapshot::{
+      resource: session.resource,
+      state: session.state.to_json(),
+      from_seq: self.server_seq,
+    })
+  }
+  if self.chats.get(channel) is Some(chat) {
+    return Some(@ahp.Snapshot::{
+      resource: chat.resource,
+      state: chat.state.to_json(),
+      from_seq: self.server_seq,
+    })
+  }
+  None
+}
+
+///|
+fn session_to_summary(session : SessionRecord) -> @ahp.SessionSummary {
+  @ahp.SessionSummary::{
+    resource: session.resource,
+    provider: session.state.provider,
+    title: session.state.title,
+    status: session.state.status,
+    created_at: session.created_at,
+    modified_at: session.modified_at,
+    working_directories: session.state.working_directories,
+    chats: session.state.chats,
+    default_chat: session.state.default_chat,
+  }
+}
+
+///|
+async fn AhpHost::broadcast(
+  self : AhpHost,
+  channel : String,
+  meth : String,
+  params : Json,
+) -> Unit {
+  let targets : Array[@rpc.Endpoint] = []
+  for _, client in self.clients {
+    if client.initialized && client.subscriptions.contains(channel) {
+      targets.push(client.endpoint)
+    }
+  }
+  for ep in targets {
+    ep.notify(meth, params~) catch {
+      err => if @async.is_being_cancelled() { raise err }
+    }
+  }
+}
+
+///|
+async fn AhpHost::broadcast_action(
+  self : AhpHost,
+  channel : String,
+  action : Json,
+  origin? : @ahp.ActionOrigin,
+  rejection_reason? : String,
+) -> Unit {
+  let seq = self.bump_seq()
+  let envelope = @ahp.ActionEnvelope::{
+    channel,
+    action,
+    server_seq: seq,
+    origin,
+    rejection_reason,
+  }
+  self.broadcast(channel, "action", envelope.to_json())
+}
+
+///|
+/// 通过纯 Reducer 更新对应频道内存状态树，并广播带单调 `serverSeq` 的 `ActionEnvelope`。
+async fn AhpHost::apply_and_broadcast_action(
+  self : AhpHost,
+  channel : String,
+  action : Json,
+  origin? : @ahp.ActionOrigin,
+) -> Unit {
+  if channel == @ahp.root_channel {
+    self.root_state = @ahp.reduce_root(self.root_state, action)
+  } else if self.sessions.get(channel) is Some(session) {
+    session.state = @ahp.reduce_session(session.state, action)
+  } else if self.chats.get(channel) is Some(chat) {
+    chat.state = @ahp.reduce_chat(chat.state, action)
+  }
+  self.broadcast_action(channel, action, origin?)
+}
+
+///|
+async fn AhpHost::sync_chat_summary(
+  self : AhpHost,
+  chat : ChatRecord,
+) -> Unit {
+  guard self.sessions.get(chat.session_resource) is Some(session) else { return }
+  let summary = chat.state.to_summary()
+  let mut updated = false
+  for i = 0; i < session.state.chats.length(); i = i + 1 {
+    if session.state.chats[i].resource == chat.resource {
+      session.state.chats[i] = summary
+      updated = true
+      break
+    }
+  }
+  if !updated {
+    session.state.chats.push(summary)
+  }
+
+  let activity = chat.state.status & @ahp.status_activity_mask
+  session.state.status = @ahp.with_activity_status(
+    session.state.status,
+    activity,
+  )
+  session.modified_at = chat.state.modified_at
+
+  let chat_changes = Json::object({
+    "title": Json::string(summary.title),
+    "status": Json::number(summary.status.to_double()),
+    "modifiedAt": Json::string(summary.modified_at),
+  })
+  self.broadcast_action(
+    session.resource,
+    @ahp.action_session_chat_updated(chat.resource, chat_changes),
+  )
+
+  let root_changes = Json::object({
+    "title": Json::string(session.state.title),
+    "status": Json::number(session.state.status.to_double()),
+    "modifiedAt": Json::string(session.modified_at),
+    "chats": Json::array(session.state.chats.map(c => c.to_json())),
+  })
+  self.broadcast(
+    @ahp.root_channel,
+    "root/sessionSummaryChanged",
+    Json::object({
+      "channel": Json::string(@ahp.root_channel),
+      "session": Json::string(session.resource),
+      "changes": root_changes,
+    }),
+  )
+}
