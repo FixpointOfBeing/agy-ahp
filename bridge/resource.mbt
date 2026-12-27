@@ -417,7 +417,19 @@ async fn AhpHost::handle_resource_read(
   let bytes = raw.binary()
   let (encoding, data) : (String, String) = match requested_encoding {
     Some("base64") => ("base64", encode_base64(bytes))
-    Some("utf-8") => ("utf-8", raw.text())
+    Some("utf-8") => {
+      let text = raw.text() catch {
+        err => {
+          if @async.is_being_cancelled() {
+            raise err
+          }
+          @rpc.invalid_params_error(
+            "resource is not valid UTF-8; use base64 encoding: \{uri}",
+          )
+        }
+      }
+      ("utf-8", text)
+    }
     _ => {
       let as_utf8 : String? = try {
         Some(raw.text())
