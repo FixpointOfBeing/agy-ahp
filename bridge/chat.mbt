@@ -231,9 +231,19 @@ async fn AhpHost::handle_dispatch_action(
     match action_type {
       "session/activeClientSet"
       | "session/isReadChanged"
-      | "session/isArchivedChanged"
-      | "session/configChanged" =>
+      | "session/isArchivedChanged" =>
         self.apply_and_broadcast_action(channel, raw_action, origin~)
+      "session/configChanged" => {
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
+        if action_obj.get("config") is Some(Object(cfg_obj)) {
+          for chat_summary in session.state.chats {
+            if self.chats.get(chat_summary.resource) is Some(chat_rec) &&
+              chat_rec.acp_session is Some(acp_sess) {
+              self.apply_acp_config_updates(acp_sess, cfg_obj)
+            }
+          }
+        }
+      }
       "session/titleChanged" => {
         session.modified_at = now_iso()
         self.apply_and_broadcast_action(channel, raw_action, origin~)

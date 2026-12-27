@@ -153,6 +153,27 @@ pub fn reduce_session(state : SessionState, action : Json) -> SessionState {
           }
         _ => state
       }
+    "session/configChanged" =>
+      match obj.get("config") {
+        Some(Object(patch)) => {
+          let merged : Map[String, Json] = Map([])
+          if state.config_values is Object(existing) {
+            for k, v in existing {
+              merged[k] = v
+            }
+          }
+          for k, v in patch {
+            merged[k] = v
+          }
+          SessionState::{
+            ..state,
+            active_clients: state.active_clients.copy(),
+            chats: state.chats.copy(),
+            config_values: Json::object(merged),
+          }
+        }
+        _ => state
+      }
     "session/chatUpdated" => {
       guard json_str(obj, "chat") is Some(chat_uri) else { return state }
       guard obj.get("changes") is Some(Object(changes)) else { return state }

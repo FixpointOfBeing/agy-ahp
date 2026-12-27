@@ -232,6 +232,7 @@ pub(all) struct SessionState {
   chats : Array[ChatSummary]
   default_chat : String
   working_directories : Array[String]?
+  config_schema : @json.Json
   config_values : @json.Json
 }
 pub fn SessionState::to_json(Self) -> @json.Json

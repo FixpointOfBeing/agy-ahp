@@ -114,9 +114,9 @@ async fn AhpHost::handle_create_session(
     }
   }
 
-  let config_values : Json = match obj.get("config") {
-    Some(Object(_) as cfg) => cfg
-    None | Some(Null) => Json::object({})
+  let client_config : Map[String, Json] = match obj.get("config") {
+    Some(Object(cfg)) => cfg
+    None | Some(Null) => Map([])
     Some(_) => @rpc.invalid_params_error("field 'config' must be an object")
   }
   let active_clients : Array[Json] = match obj.get("activeClient") {
@@ -146,25 +146,7 @@ async fn AhpHost::handle_create_session(
     acp_session: None,
   }
 
-  let session_state = @ahp.SessionState::{
-    provider: agent.provider,
-    title: agent.display_name,
-    status: @ahp.status_idle,
-    lifecycle: @ahp.SessionLifecycle::Ready,
-    active_clients,
-    chats: [chat_state.to_summary()],
-    default_chat: chat_resource,
-    working_directories,
-    config_values,
-  }
-  let session_record = SessionRecord::{
-    resource,
-    created_at: now,
-    modified_at: now,
-    state: session_state,
-  }
-
-  // 若配置了真实 ACP 后端，在创建会话时按需启动 ACP 子进程并同步真实模型目录
+  // 若配置了真实 ACP 后端，先启动/复用 ACP 会话并同步真实模型与配置 Schema，再应用客户端初始配置
   if self.backend is BackendConfig::AcpCommand(
       provider~,
       command~,
@@ -180,7 +162,7 @@ async fn AhpHost::handle_create_session(
       Some(g) => g
       None => conn_group
     }
-    let _ = self.start_acp_session(
+    let acp_sess = self.start_acp_session(
       spawn_group,
       chat_record,
       provider,
@@ -196,6 +178,36 @@ async fn AhpHost::handle_create_session(
         @rpc.rpc_error(@rpc.internal_error, "failed to start ACP agent: \{err}")
       }
     }
+    if client_config.length() > 0 {
+      self.apply_acp_config_updates(acp_sess, client_config, skip_defaults=true)
+    }
+  }
+
+  let merged_config : Map[String, Json] = Map([])
+  for k, v in self.session_config_defaults {
+    merged_config[k] = v
+  }
+  for k, v in client_config {
+    merged_config[k] = v
+  }
+
+  let session_state = @ahp.SessionState::{
+    provider: agent.provider,
+    title: agent.display_name,
+    status: @ahp.status_idle,
+    lifecycle: @ahp.SessionLifecycle::Ready,
+    active_clients,
+    chats: [chat_state.to_summary()],
+    default_chat: chat_resource,
+    working_directories,
+    config_schema: self.session_config_schema,
+    config_values: Json::object(merged_config),
+  }
+  let session_record = SessionRecord::{
+    resource,
+    created_at: now,
+    modified_at: now,
+    state: session_state,
   }
 
   self.sessions[resource] = session_record

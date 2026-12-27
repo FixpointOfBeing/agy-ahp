@@ -66,6 +66,10 @@ test "reduce_session handles ready, title, read/archived flags, and chatUpdated"
     chats: [chat_summary],
     default_chat: "ahp-chat:/c1",
     working_directories: None,
+    config_schema: Json::object({
+      "type": Json::string("object"),
+      "properties": Json::object({}),
+    }),
     config_values: Json::object({}),
   }
 
@@ -99,6 +103,15 @@ test "reduce_session handles ready, title, read/archived flags, and chatUpdated"
   )
   assert_eq(s4.chats[0].title, "Updated")
   assert_eq(s4.chats[0].status, @ahp.status_in_progress)
+
+  let s5 = @ahp.reduce_session(
+    s4,
+    Json::object({
+      "type": Json::string("session/configChanged"),
+      "config": Json::object({ "mode": Json::string("plan") }),
+    }),
+  )
+  assert_eq(s5.config_values, Json::object({ "mode": Json::string("plan") }))
 }
 
 ///|

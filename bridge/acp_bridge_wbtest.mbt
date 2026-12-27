@@ -217,6 +217,8 @@ async test "ACP bridge pending tool -> permission -> confirmed -> in_progress ->
       reasoning_part_id: None,
       model_config_id: None,
       current_model_id: None,
+      config_option_ids: Set([]),
+      mode_uses_legacy: false,
       tool_titles: {},
       tool_inputs: {},
       started_tools: Set([]),
@@ -430,6 +432,8 @@ async test "ACP bridge auto-running tool emits single not-needed toolCallReady a
       reasoning_part_id: None,
       model_config_id: None,
       current_model_id: None,
+      config_option_ids: Set([]),
+      mode_uses_legacy: false,
       tool_titles: {},
       tool_inputs: {},
       started_tools: Set([]),
@@ -589,6 +593,8 @@ async test "ACP bridge skips redundant set_config_option and switches only when 
       reasoning_part_id: None,
       model_config_id: Some("model"),
       current_model_id: Some("gemini-4-neon"),
+      config_option_ids: Set([]),
+      mode_uses_legacy: false,
       tool_titles: {},
       tool_inputs: {},
       started_tools: Set([]),
@@ -729,6 +735,8 @@ async test "ACP bridge maps prompt RPC failure to chat/error and Error status" {
       reasoning_part_id: None,
       model_config_id: None,
       current_model_id: None,
+      config_option_ids: Set([]),
+      mode_uses_legacy: false,
       tool_titles: {},
       tool_inputs: {},
       started_tools: Set([]),
@@ -767,6 +775,254 @@ async test "ACP bridge maps prompt RPC failure to chat/error and Error status" {
     assert_eq(chat_rec.state.status, @ahp.status_error)
     assert_eq(chat_rec.state.turns.length(), 1)
     assert_eq(chat_rec.state.turns[0].state, @ahp.TurnState::Error)
+
+    ahp_c.close()
+    ahp_s.close()
+    acp_c.close()
+    acp_s.close()
+    group.return_immediately(())
+  })
+}
+
+///|
+async test "ACP bridge exposes non-model configOptions and forwards session/configChanged" {
+  let host = AhpHost::new_mock(default_directory="file:///workspace")
+  let (ahp_c, ahp_s) = @rpc.memory_frames_pair()
+  let ahp_client = @rpc.Endpoint::from_memory(ahp_c, timeout_ms=Some(2000))
+  let ahp_server = @rpc.Endpoint::from_memory(ahp_s, timeout_ms=Some(2000))
+  let (acp_c, acp_s) = @rpc.memory_frames_pair()
+  let acp_client = @acp.AcpClient::from_endpoint(
+    @rpc.Endpoint::from_memory(acp_c, timeout_ms=Some(2000)),
+  )
+  let acp_server = @rpc.Endpoint::from_memory(acp_s, timeout_ms=Some(2000))
+
+  let received_updates : Array[(String, String)] = []
+  let received_modes : Array[String] = []
+  let synced = @aqueue.Queue(kind=Unbounded)
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(ahp_server) })
+    group.spawn_bg(no_wait=true, async fn() { ahp_client.run() })
+    group.spawn_bg(no_wait=true, async fn() { acp_client.run() })
+    group.spawn_bg(no_wait=true, async fn() {
+      acp_server.run(
+        on_request=(meth, params) => {
+          match meth {
+            "session/set_config_option" => {
+              if params is Some(Object(o)) &&
+                o.get("configId") is Some(String(k)) &&
+                o.get("value") is Some(String(v)) {
+                received_updates.push((k, v))
+                let _ = synced.try_put("config:\{k}=\{v}")
+              }
+              Json::object({ "configOptions": Json::array([]) })
+            }
+            "session/set_mode" => {
+              if params is Some(Object(o)) &&
+                o.get("modeId") is Some(String(m)) {
+                received_modes.push(m)
+                let _ = synced.try_put("mode:\{m}")
+              }
+              Json::object({})
+            }
+            _ => @rpc.method_not_found_error(meth)
+          }
+        },
+      )
+    })
+
+    // 模拟 ACP session/new 返回 model + mode + thought_level 三项 configOptions
+    let sess_res = @acp.NewSessionResult::{
+      session_id: "acp-cfg-1",
+      config_options: [
+        @acp.ConfigOption::{
+          id: "model",
+          name: "Model",
+          category: Some("model"),
+          kind: "select",
+          current_value: "gemini-4-neon",
+          options: [
+            @acp.ConfigOptionValue::{
+              value: "gemini-4-neon",
+              name: "Gemini Neon",
+              description: None,
+            },
+          ],
+        },
+        @acp.ConfigOption::{
+          id: "mode",
+          name: "Mode",
+          category: Some("mode"),
+          kind: "select",
+          current_value: "ask",
+          options: [
+            @acp.ConfigOptionValue::{
+              value: "ask",
+              name: "Ask",
+              description: Some("Ask before actions"),
+            },
+            @acp.ConfigOptionValue::{
+              value: "plan",
+              name: "Plan",
+              description: Some("Plan before coding"),
+            },
+          ],
+        },
+        @acp.ConfigOption::{
+          id: "thought_level",
+          name: "Thinking",
+          category: Some("thought_level"),
+          kind: "select",
+          current_value: "medium",
+          options: [
+            @acp.ConfigOptionValue::{
+              value: "low",
+              name: "Low",
+              description: None,
+            },
+            @acp.ConfigOptionValue::{
+              value: "medium",
+              name: "Medium",
+              description: None,
+            },
+          ],
+        },
+      ],
+      models: [],
+      current_model_id: None,
+      modes: [],
+      current_mode_id: None,
+    }
+    let (option_ids, mode_uses_legacy) = host.sync_config_from_acp(sess_res)
+    assert_false(mode_uses_legacy)
+    assert_true(option_ids.contains("mode"))
+    assert_true(option_ids.contains("thought_level"))
+    assert_false(option_ids.contains("model"))
+
+    let _ = ahp_client.call(
+      "initialize",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "clientId": Json::string("wb-cfg"),
+        "protocolVersions": Json::array([Json::string("1.0.0")]),
+      }),
+    )
+
+    // resolveSessionConfig 应返回 mode / thought_level 的 schema 和默认值，并合并客户端覆盖项
+    let resolved = ahp_client.call(
+      "resolveSessionConfig",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "config": Json::object({ "thought_level": Json::string("low") }),
+      }),
+    )
+    guard resolved is Object(ro) &&
+      ro.get("schema") is Some(Object(schema_obj)) &&
+      schema_obj.get("properties") is Some(Object(props)) &&
+      ro.get("values") is Some(Object(vals)) else {
+      abort("expected schema.properties and values in resolveSessionConfig")
+    }
+    assert_true(props.contains("mode"))
+    assert_true(props.contains("thought_level"))
+    assert_false(props.contains("model"))
+    assert_eq(vals.get("mode"), Some(Json::string("ask")))
+    assert_eq(vals.get("thought_level"), Some(Json::string("low")))
+
+    // 创建会话并绑定内存 AcpChatSession
+    let _ = ahp_client.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/wb-cfg") }),
+    )
+    let sub_s = ahp_client.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/wb-cfg") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    guard host.chats.get(chat_uri) is Some(chat_rec) else {
+      abort("missing chat")
+    }
+    chat_rec.acp_session = Some(AcpChatSession::{
+      client: acp_client,
+      acp_session_id: "acp-cfg-1",
+      markdown_part_id: None,
+      reasoning_part_id: None,
+      model_config_id: Some("model"),
+      current_model_id: Some("gemini-4-neon"),
+      config_option_ids: option_ids,
+      mode_uses_legacy,
+      tool_titles: {},
+      tool_inputs: {},
+      started_tools: Set([]),
+      running_tools: Set([]),
+      pending_permissions: {},
+    })
+
+    // 发送 session/configChanged：mode 应转发到 ACP，sensitiveEditLocations 应被忽略
+    ahp_client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/wb-cfg"),
+        "clientSeq": Json::number(1.0),
+        "action": Json::object({
+          "type": Json::string("session/configChanged"),
+          "config": Json::object({
+            "mode": Json::string("plan"),
+            "sensitiveEditLocations": Json::boolean(true),
+          }),
+        }),
+      }),
+    )
+    assert_eq(synced.get(), "config:mode=plan")
+    assert_eq(received_updates, [("mode", "plan")])
+
+    // 再测旧式 modes 回退路径：无 configOptions，仅返回 modes.availableModes
+    let legacy_res = @acp.NewSessionResult::{
+      session_id: "acp-legacy",
+      config_options: [],
+      models: [],
+      current_model_id: None,
+      modes: [
+        @acp.ModeOption::{ id: "code", name: "Code", description: None },
+        @acp.ModeOption::{ id: "architect", name: "Architect", description: None },
+      ],
+      current_mode_id: Some("code"),
+    }
+    let (legacy_ids, is_legacy) = host.sync_config_from_acp(legacy_res)
+    assert_true(is_legacy)
+    assert_true(legacy_ids.contains("mode"))
+    chat_rec.acp_session = Some(AcpChatSession::{
+      client: acp_client,
+      acp_session_id: "acp-legacy",
+      markdown_part_id: None,
+      reasoning_part_id: None,
+      model_config_id: None,
+      current_model_id: None,
+      config_option_ids: legacy_ids,
+      mode_uses_legacy: is_legacy,
+      tool_titles: {},
+      tool_inputs: {},
+      started_tools: Set([]),
+      running_tools: Set([]),
+      pending_permissions: {},
+    })
+    ahp_client.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/wb-cfg"),
+        "clientSeq": Json::number(2.0),
+        "action": Json::object({
+          "type": Json::string("session/configChanged"),
+          "config": Json::object({ "mode": Json::string("architect") }),
+        }),
+      }),
+    )
+    assert_eq(synced.get(), "mode:architect")
+    assert_eq(received_modes, ["architect"])
 
     ahp_c.close()
     ahp_s.close()

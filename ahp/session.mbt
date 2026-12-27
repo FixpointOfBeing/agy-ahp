@@ -93,6 +93,7 @@ pub(all) struct SessionState {
   chats : Array[ChatSummary]
   default_chat : String
   working_directories : Array[String]?
+  config_schema : Json
   config_values : Json
 }
 
@@ -107,10 +108,7 @@ pub fn SessionState::to_json(self : SessionState) -> Json {
     "chats": Json::array(self.chats.map(c => c.to_json())),
     "defaultChat": Json::string(self.default_chat),
     "config": Json::object({
-      "schema": Json::object({
-        "type": Json::string("object"),
-        "properties": Json::object({}),
-      }),
+      "schema": self.config_schema,
       "values": self.config_values,
     }),
   }

@@ -56,6 +56,8 @@ pub struct AhpHost {
   priv mut shared_acp : @acp.AcpClient?
   priv mut shared_acp_gen : Int
   priv acp_session_to_chat : Map[String, String]
+  priv mut session_config_schema : Json
+  priv mut session_config_defaults : Map[String, Json]
   priv mut next_conn_id : Int
   priv mut next_chat_seq : Int
   priv mut next_part_seq : Int
@@ -89,6 +91,11 @@ fn AhpHost::from_backend(
     shared_acp: None,
     shared_acp_gen: 0,
     acp_session_to_chat: {},
+    session_config_schema: Json::object({
+      "type": Json::string("object"),
+      "properties": Json::object({}),
+    }),
+    session_config_defaults: {},
     next_conn_id: 1,
     next_chat_seq: 1,
     next_part_seq: 1,

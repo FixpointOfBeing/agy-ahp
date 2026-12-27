@@ -16,6 +16,8 @@ priv struct AcpChatSession {
   mut reasoning_part_id : String?
   model_config_id : String?
   mut current_model_id : String?
+  config_option_ids : Set[String]
+  mode_uses_legacy : Bool
   tool_titles : Map[String, String]
   tool_inputs : Map[String, String]
   started_tools : Set[String]
@@ -144,6 +146,171 @@ async fn AhpHost::sync_models_from_acp(
 }
 
 ///|
+/// 将单组枚举型配置项转换为 AHP `SessionConfigPropertySchema` 对象。
+fn build_enum_config_property(
+  title : String,
+  default_value : String?,
+  values : Array[String],
+  labels : Array[String],
+  descriptions : Array[String],
+  has_description : Bool,
+) -> Json {
+  let prop : Map[String, Json] = Map([
+    ("type", Json::string("string")),
+    ("title", Json::string(title)),
+    ("enum", Json::array(values.map(v => Json::string(v)))),
+    ("enumLabels", Json::array(labels.map(l => Json::string(l)))),
+    ("sessionMutable", Json::boolean(true)),
+  ])
+  if default_value is Some(def) && def.length() > 0 {
+    prop["default"] = Json::string(def)
+  }
+  if has_description {
+    prop["enumDescriptions"] = Json::array(
+      descriptions.map(d => Json::string(d)),
+    )
+  }
+  Json::object(prop)
+}
+
+///|
+/// 从 ACP `session/new` 返回的非模型 `configOptions`（如 `mode`、`thought_level`）或旧式 `modes`
+/// 构建 AHP `SessionConfigSchema` 与默认值，供 `resolveSessionConfig` 和 `SessionState.config` 暴露给 VS Code。
+fn AhpHost::sync_config_from_acp(
+  self : AhpHost,
+  sess_res : @acp.NewSessionResult,
+) -> (Set[String], Bool) {
+  let props : Map[String, Json] = Map([])
+  let defaults : Map[String, Json] = Map([])
+  let option_ids : Set[String] = Set([])
+  let mut mode_uses_legacy = false
+
+  for opt in sess_res.config_options {
+    // 模型列表由 root/agentsChanged 走原生模型选择器，不重复暴露在 config 表单里
+    if opt.category == Some("model") || opt.id == "model" {
+      continue
+    }
+    if opt.options.length() == 0 {
+      continue
+    }
+    let values : Array[String] = []
+    let labels : Array[String] = []
+    let descriptions : Array[String] = []
+    let mut has_desc = false
+    for choice in opt.options {
+      values.push(choice.value)
+      labels.push(choice.name)
+      match choice.description {
+        Some(d) if d.length() > 0 => {
+          has_desc = true
+          descriptions.push(d)
+        }
+        _ => descriptions.push("")
+      }
+    }
+    let def_val : String? = if opt.current_value.length() > 0 {
+      defaults[opt.id] = Json::string(opt.current_value)
+      Some(opt.current_value)
+    } else {
+      None
+    }
+    props[opt.id] = build_enum_config_property(
+      opt.name,
+      def_val,
+      values,
+      labels,
+      descriptions,
+      has_desc,
+    )
+    option_ids.insert(opt.id)
+  }
+
+  // 回退兼容仅返回旧式 `modes.availableModes` 的 ACP Agent
+  if !option_ids.contains("mode") && sess_res.modes.length() > 0 {
+    mode_uses_legacy = true
+    let values : Array[String] = []
+    let labels : Array[String] = []
+    let descriptions : Array[String] = []
+    let mut has_desc = false
+    for m in sess_res.modes {
+      values.push(m.id)
+      labels.push(m.name)
+      match m.description {
+        Some(d) if d.length() > 0 => {
+          has_desc = true
+          descriptions.push(d)
+        }
+        _ => descriptions.push("")
+      }
+    }
+    if sess_res.current_mode_id is Some(cur) && cur.length() > 0 {
+      defaults["mode"] = Json::string(cur)
+    }
+    props["mode"] = build_enum_config_property(
+      "Mode",
+      sess_res.current_mode_id,
+      values,
+      labels,
+      descriptions,
+      has_desc,
+    )
+    option_ids.insert("mode")
+  }
+
+  if props.length() > 0 {
+    self.session_config_schema = Json::object({
+      "type": Json::string("object"),
+      "properties": Json::object(props),
+    })
+    self.session_config_defaults = defaults
+  }
+  (option_ids, mode_uses_legacy)
+}
+
+///|
+/// 将客户端提交的会话配置变更转发到 ACP（仅转发 ACP 声明过的配置键，忽略 VS Code 内部键如 `sensitiveEditLocations`）。
+async fn AhpHost::apply_acp_config_updates(
+  self : AhpHost,
+  acp_sess : AcpChatSession,
+  cfg_obj : Map[String, Json],
+  skip_defaults~ : Bool = false,
+) -> Unit {
+  for key, val_json in cfg_obj {
+    if !acp_sess.config_option_ids.contains(key) {
+      continue
+    }
+    guard val_json is String(val) && val.length() > 0 else { continue }
+    if skip_defaults && self.session_config_defaults.get(key) == Some(val_json) {
+      continue
+    }
+    if key == "mode" && acp_sess.mode_uses_legacy {
+      acp_sess.client.set_mode(acp_sess.acp_session_id, val) catch {
+        err => {
+          if @async.is_being_cancelled() {
+            raise err
+          }
+          self.log("[acp] set_mode(\{val}) failed: \{err}")
+        }
+      }
+    } else {
+      let _ = acp_sess.client.set_config_option(
+        acp_sess.acp_session_id,
+        key,
+        val,
+      ) catch {
+        err => {
+          if @async.is_being_cancelled() {
+            raise err
+          }
+          self.log("[acp] set_config_option(\{key}=\{val}) failed: \{err}")
+          []
+        }
+      }
+    }
+  }
+}
+
+///|
 /// 确保共享常驻 `AcpClient` 已启动并完成 `initialize` 与（可选）`authenticate`。
 /// 使用 `acp_start_lock` 串行化初始化，避免后台预热与首条 `createSession` 并发拉起两个子进程。
 async fn AhpHost::ensure_shared_acp(
@@ -242,6 +409,7 @@ async fn AhpHost::prewarm_acp(
     }
   }
   let _ = self.sync_models_from_acp(provider, probe)
+  let _ = self.sync_config_from_acp(probe)
   client.close_session(probe.session_id) catch {
     err => if @async.is_being_cancelled() { raise err }
   }
@@ -268,6 +436,9 @@ async fn AhpHost::start_acp_session(
   let (model_config_id, current_model_id) = self.sync_models_from_acp(
     provider, sess_res,
   )
+  let (config_option_ids, mode_uses_legacy) = self.sync_config_from_acp(
+    sess_res,
+  )
   let acp_sess = AcpChatSession::{
     client,
     acp_session_id: sess_res.session_id,
@@ -275,6 +446,8 @@ async fn AhpHost::start_acp_session(
     reasoning_part_id: None,
     model_config_id,
     current_model_id,
+    config_option_ids,
+    mode_uses_legacy,
     tool_titles: {},
     tool_inputs: {},
     started_tools: Set([]),
@@ -346,7 +519,7 @@ async fn AhpHost::handle_acp_update(
   acp_sess : AcpChatSession,
   note : @acp.SessionNotification,
 ) -> Unit {
-  // 标题更新不依赖 activeTurn
+  // 标题与模式更新不依赖 activeTurn
   if note.update is @acp.SessionUpdate::SessionInfoUpdate(Some(title)) {
     chat.state.title = title
     if self.sessions.get(chat.session_resource) is Some(session) {
@@ -357,6 +530,18 @@ async fn AhpHost::handle_acp_update(
       )
     }
     self.sync_chat_summary(chat)
+    return
+  }
+  if note.update is @acp.SessionUpdate::CurrentModeUpdate(mode_id) {
+    if self.sessions.get(chat.session_resource) is Some(session) {
+      self.apply_and_broadcast_action(
+        session.resource,
+        Json::object({
+          "type": Json::string("session/configChanged"),
+          "config": Json::object({ "mode": Json::string(mode_id) }),
+        }),
+      )
+    }
     return
   }
 

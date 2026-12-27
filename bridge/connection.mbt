@@ -148,23 +148,29 @@ fn AhpHost::handle_subscribe(
 }
 
 ///|
-/// 处理 `resolveSessionConfig`：M1/M2 返回空配置表单，便于 VS Code 正常渲染新建会话界面。
+/// 处理 `resolveSessionConfig`：返回从 ACP 探测到的非模型配置表单（如 `mode` / `thought_level`）及合并后的当前值。
 fn AhpHost::handle_resolve_session_config(
-  _self : AhpHost,
+  self : AhpHost,
   params : Json?,
 ) -> Json raise @moonjrpc.Failed {
   let obj = require_object(params, "resolveSessionConfig")
   require_root_channel(obj)
-  let values : Json = match obj.get("config") {
-    Some(Object(_) as cfg) => cfg
-    None | Some(Null) => Json::object({})
+  let merged : Map[String, Json] = Map([])
+  for k, v in self.session_config_defaults {
+    merged[k] = v
+  }
+  match obj.get("config") {
+    Some(Object(cfg)) =>
+      for k, v in cfg {
+        merged[k] = v
+      }
+    None | Some(Null) => ()
     Some(_) => @rpc.invalid_params_error("field 'config' must be an object")
   }
-  let schema = Json::object({
-    "type": Json::string("object"),
-    "properties": Json::object({}),
+  Json::object({
+    "schema": self.session_config_schema,
+    "values": Json::object(merged),
   })
-  Json::object({ "schema": schema, "values": values })
 }
 
 ///|
