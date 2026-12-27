@@ -34,13 +34,51 @@ pub fn MarkdownPart::to_json(self : MarkdownPart) -> Json {
 }
 
 ///|
+/// 模型思考过程分片（对应 AHP `ReasoningResponsePart`）。
+#derive(Eq, Debug)
+pub(all) struct ReasoningPart {
+  id : String
+  mut content : String
+}
+
+///|
+pub fn ReasoningPart::to_json(self : ReasoningPart) -> Json {
+  Json::object({
+    "kind": Json::string("reasoning"),
+    "id": Json::string(self.id),
+    "content": Json::string(self.content),
+  })
+}
+
+///|
+/// Turn 响应流中的单个分片（Markdown / 思考过程 / 工具调用 / 错误）。
+#derive(Eq, Debug)
+pub(all) enum ResponsePart {
+  Markdown(MarkdownPart)
+  Reasoning(ReasoningPart)
+  ToolCall(Json)
+  Error(Json)
+}
+
+///|
+pub fn ResponsePart::to_json(self : ResponsePart) -> Json {
+  match self {
+    Markdown(p) => p.to_json()
+    Reasoning(p) => p.to_json()
+    ToolCall(tc) =>
+      Json::object({ "kind": Json::string("toolCall"), "toolCall": tc })
+    Error(err) => err
+  }
+}
+
+///|
 /// 正在流式生成中的 Turn（对应 AHP `ActiveTurn`）。
 #derive(Eq, Debug)
 pub(all) struct ActiveTurn {
   id : String
   started_at : String
   message : Json
-  response_parts : Array[MarkdownPart]
+  response_parts : Array[ResponsePart]
 }
 
 ///|
@@ -61,7 +99,7 @@ pub(all) struct CompletedTurn {
   started_at : String
   duration : Int64
   message : Json
-  response_parts : Array[MarkdownPart]
+  response_parts : Array[ResponsePart]
   state : TurnState
 }
 
