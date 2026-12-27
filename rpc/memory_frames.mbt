@@ -40,3 +40,18 @@ pub async fn MemoryFrames::recv_raw(self : MemoryFrames) -> String? {
   }
   Some(text)
 }
+
+///|
+pub impl @peer.Frames for MemoryFrames with fn read(
+  self : MemoryFrames,
+) -> String? {
+  self.recv_raw()
+}
+
+///|
+pub impl @peer.Frames for MemoryFrames with fn write(
+  self : MemoryFrames,
+  text : String,
+) -> Unit {
+  self.send_raw(text)
+}

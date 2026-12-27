@@ -7,6 +7,7 @@ import {
   "moonbitlang/async/websocket",
   "moonbitlang/core/json",
   "moonbitstack/moonjrpc",
+  "moonbitstack/moonjrpc/peer",
 }
 
 // Values
@@ -71,6 +72,7 @@ pub struct Endpoint {
   // private fields
 }
 pub async fn Endpoint::call(Self, String, params? : @json.Json, timeout_ms? : Int32) -> @json.Json
+pub fn Endpoint::from_frames(&@peer.Frames, timeout_ms? : Int32?) -> Self
 pub fn Endpoint::from_lines(&@io.Reader, &@io.Writer, limit? : Int32, timeout_ms? : Int32?) -> Self
 pub fn Endpoint::from_memory(MemoryFrames, timeout_ms? : Int32?) -> Self
 pub fn Endpoint::from_websocket(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit, timeout_ms? : Int32?) -> Self
@@ -84,6 +86,7 @@ pub struct MemoryFrames {
 pub fn MemoryFrames::close(Self) -> Unit
 pub async fn MemoryFrames::recv_raw(Self) -> String?
 pub async fn MemoryFrames::send_raw(Self, String) -> Unit
+pub impl @peer.Frames for MemoryFrames
 
 pub struct WsFrames {
   conn : @websocket.Conn
@@ -93,6 +96,7 @@ pub struct WsFrames {
 pub fn WsFrames::new(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit) -> Self
 pub async fn WsFrames::read(Self) -> String?
 pub async fn WsFrames::write(Self, String) -> Unit
+pub impl @peer.Frames for WsFrames
 
 // Type aliases
 

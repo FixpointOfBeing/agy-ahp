@@ -39,3 +39,16 @@ pub async fn WsFrames::write(self : WsFrames, text : String) -> Unit {
   }
   self.conn.send_text(text)
 }
+
+///|
+pub impl @peer.Frames for WsFrames with fn read(self : WsFrames) -> String? {
+  self.read()
+}
+
+///|
+pub impl @peer.Frames for WsFrames with fn write(
+  self : WsFrames,
+  text : String,
+) -> Unit {
+  self.write(text)
+}

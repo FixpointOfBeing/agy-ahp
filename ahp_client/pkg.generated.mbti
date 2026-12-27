@@ -1,0 +1,41 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/ahp_client"
+
+import {
+  "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/rpc",
+  "moonbitlang/core/json",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AhpClient {
+  // private fields
+}
+pub async fn AhpClient::cancel_turn(Self, String, String, duration? : Int64) -> Int64
+pub fn AhpClient::client_id(Self) -> String
+pub async fn AhpClient::confirm_tool_call(Self, String, String, String, Bool, selected_option_id? : String, reason? : String) -> Int64
+pub async fn AhpClient::create_session(Self, String, provider? : String, working_directories? : Array[String], config? : @json.Json) -> Unit
+pub async fn AhpClient::dispatch(Self, String, @json.Json) -> Int64
+pub async fn AhpClient::dispose_session(Self, String) -> Unit
+pub fn AhpClient::endpoint(Self) -> @rpc.Endpoint
+pub fn AhpClient::from_endpoint(@rpc.Endpoint, client_id? : String) -> Self
+pub async fn AhpClient::initialize(Self, protocol_versions? : Array[String], initial_subscriptions? : Array[String]) -> @ahp.InitializeResult
+pub async fn AhpClient::list_sessions(Self) -> Array[@ahp.SessionSummary]
+pub async fn AhpClient::ping(Self) -> Unit
+pub async fn AhpClient::reconnect(Self, Array[String]) -> Array[@ahp.Snapshot]
+pub async fn AhpClient::resolve_session_config(Self, config? : @json.Json) -> @ahp.ResolvedSessionConfig
+pub async fn AhpClient::resource_list(Self, String) -> Array[@ahp.DirectoryEntry]
+pub async fn AhpClient::resource_read(Self, String, encoding? : String) -> @ahp.ResourceContent
+pub async fn AhpClient::resource_resolve(Self, String, follow_symlinks? : Bool) -> @ahp.ResourceMetadata
+pub async fn AhpClient::run(Self, on_action? : async (@ahp.ActionEnvelope) -> Unit, on_notification? : async (String, @json.Json?) -> Unit) -> Unit
+pub async fn AhpClient::start_turn(Self, String, String, String, started_at? : String, model_id? : String, provider? : String) -> Int64
+pub async fn AhpClient::subscribe(Self, String) -> @ahp.Snapshot
+pub async fn AhpClient::unsubscribe(Self, String) -> Unit
+
+// Type aliases
+
+// Traits

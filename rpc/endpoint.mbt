@@ -1,39 +1,10 @@
 ///|
-/// `Endpoint` 支持的底层帧传输枚举
-/// - `WebSocket`：AHP（VS Code Agents Window）
-/// - `Memory`：单元测试用的内存通道
-/// - `Lines`：ACP（`agy acp` stdio 按行分隔的 NDJSON，复用 `@peer.lines` 的缓冲拆行）
-priv enum Transport {
-  WebSocket(WsFrames)
-  Memory(MemoryFrames)
-  Lines(&@peer.Frames)
-}
-
-///|
-async fn Transport::read(self : Transport) -> String? {
-  match self {
-    WebSocket(ws) => ws.read()
-    Memory(mem) => mem.recv_raw()
-    Lines(lines) => lines.read()
-  }
-}
-
-///|
-async fn Transport::write(self : Transport, text : String) -> Unit {
-  match self {
-    WebSocket(ws) => ws.write(text)
-    Memory(mem) => mem.send_raw(text)
-    Lines(lines) => lines.write(text)
-  }
-}
-
-///|
-/// 一条双向 JSON-RPC 2.0 连接。
+/// 一条双向 JSON-RPC 2.0 连接，直接承载在 `@peer.Frames` trait 对象之上（与 Rust `Box<dyn Frames>` 同构）：
 /// - `endpoint.mbt`：连接结构体、构造与通用发送（`notify`）
 /// - `client.mbt`：主动发 Request 并等回包（`call` 与 `waiting` 表）
 /// - `receive.mbt`：收消息主循环、解析与分发（`run`）
 pub struct Endpoint {
-  priv transport : Transport
+  priv transport : &@peer.Frames
   priv timeout_ms : Int32?
   // 写互斥锁：防止多个并发协程同时往同一条连接写帧导致内容交错（类似 Rust 的 tokio::sync::Mutex）
   priv write_lock : @async.Mutex
@@ -44,9 +15,10 @@ pub struct Endpoint {
 }
 
 ///|
-fn Endpoint::from_transport(
-  transport : Transport,
-  timeout_ms : Int32?,
+/// 基于任意实现了 `@peer.Frames` 的自定义帧传输层创建 `Endpoint`（对应官方 Rust SDK 的 `Transport` trait）。
+pub fn Endpoint::from_frames(
+  transport : &@peer.Frames,
+  timeout_ms~ : Int32? = Some(@peer.timeout_ms),
 ) -> Endpoint {
   Endpoint::{
     transport,
@@ -59,7 +31,7 @@ fn Endpoint::from_transport(
 }
 
 ///|
-/// 基于已建立的 WebSocket 连接创建 `Endpoint`（用于 AHP 服务端/客户端）。
+/// 基于已建立的 WebSocket 连接创建 `Endpoint`。
 pub fn Endpoint::from_websocket(
   conn : @websocket.Conn,
   on_recv? : (String) -> Unit,
@@ -67,7 +39,7 @@ pub fn Endpoint::from_websocket(
   timeout_ms~ : Int32? = Some(@peer.timeout_ms),
 ) -> Endpoint {
   let ws = WsFrames::new(conn, on_recv?, on_send?)
-  Endpoint::from_transport(Transport::WebSocket(ws), timeout_ms)
+  Endpoint::from_frames((ws : &@peer.Frames), timeout_ms~)
 }
 
 ///|
@@ -76,7 +48,7 @@ pub fn Endpoint::from_memory(
   frames : MemoryFrames,
   timeout_ms~ : Int32? = Some(@peer.timeout_ms),
 ) -> Endpoint {
-  Endpoint::from_transport(Transport::Memory(frames), timeout_ms)
+  Endpoint::from_frames((frames : &@peer.Frames), timeout_ms~)
 }
 
 ///|
@@ -88,7 +60,7 @@ pub fn Endpoint::from_lines(
   timeout_ms~ : Int32? = Some(@peer.timeout_ms),
 ) -> Endpoint {
   let lines = @peer.lines(reader, writer, limit~)
-  Endpoint::from_transport(Transport::Lines(lines), timeout_ms)
+  Endpoint::from_frames(lines, timeout_ms~)
 }
 
 ///|

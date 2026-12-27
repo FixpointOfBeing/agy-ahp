@@ -58,6 +58,6 @@ pub let code_repository_not_found : Int = -32014
 ///|
 /// AHP 线协议 JSON 反序列化失败错误（供客户端/测试桩将服务端 JSON 解码为强类型结构体时使用）。
 #derive(Eq, Debug)
-pub suberror AhpDecodeError {
+pub(all) suberror AhpDecodeError {
   DecodeError(String)
 }

@@ -125,7 +125,7 @@ pub fn with_status_flag(Int32, Int32, Bool) -> Int32
 
 // Errors
 #derive(Eq, @debug.Debug)
-pub suberror AhpDecodeError {
+pub(all) suberror AhpDecodeError {
   DecodeError(String)
 }
 
