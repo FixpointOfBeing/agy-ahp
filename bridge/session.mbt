@@ -1,4 +1,7 @@
 ///|
+/// 会话生命周期管理（`reconnect` / `listSessions` / `createSession` / `disposeSession` / `fetchTurns`）。
+
+///|
 fn AhpHost::resolve_agent(
   self : AhpHost,
   provider_opt : String?,
@@ -76,12 +79,95 @@ fn validate_session_uri(uri : String) -> Unit raise @moonjrpc.Failed {
     uri.has_prefix("ahp-chat:") ||
     uri.has_prefix("ahp-terminal:") ||
     uri.has_prefix("agenthost-terminal:") {
-    @rpc.invalid_params_error("session channel uses a reserved URI scheme: \{uri}")
+    @rpc.invalid_params_error(
+      "session channel uses a reserved URI scheme: \{uri}",
+    )
   }
 }
 
 ///|
-/// 处理 `createSession`：创建会话与默认 `ahp-chat:` 频道；若是 ACP 后端则按需启动子进程并刷新模型列表。
+fn AhpHost::resolve_session_working_dirs(
+  self : AhpHost,
+  obj : Map[String, Json],
+) -> Array[String]? raise @moonjrpc.Failed {
+  let requested = optional_string_array(obj, "workingDirectories")
+  if requested.length() > 0 {
+    Some([requested[0]])
+  } else {
+    match self.default_directory {
+      Some(dir) => Some([dir])
+      None => None
+    }
+  }
+}
+
+///|
+/// 若配置了真实 ACP 后端，为新建的 `ChatRecord` 绑定 ACP 会话，并将客户端非默认初始配置同步至 ACP。
+async fn AhpHost::attach_acp_to_new_chat(
+  self : AhpHost,
+  conn_group : @async.TaskGroup[Unit],
+  chat_record : ChatRecord,
+  working_directories : Array[String]?,
+  client_config : Map[String, Json],
+) -> Unit {
+  guard self.backend is BackendConfig::AcpCommand(
+      provider~,
+      command~,
+      args~,
+      auth_method~,
+      ..
+    ) else {
+    return
+  }
+  let cwd = match working_directories {
+    Some(dirs) if dirs.length() > 0 => file_uri_to_path(dirs[0])
+    _ => @env.current_dir().unwrap_or(".")
+  }
+  let spawn_group = match self.bg_group {
+    Some(g) => g
+    None => conn_group
+  }
+  let acp_sess = self.start_acp_session(
+    spawn_group,
+    chat_record,
+    provider,
+    command,
+    args,
+    auth_method,
+    cwd,
+  ) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      @rpc.rpc_error(
+        @rpc.internal_error,
+        "failed to start ACP agent: \{format_bridge_error(err)}",
+      )
+    }
+  }
+  if client_config.length() > 0 {
+    self.apply_acp_config_updates(acp_sess, client_config, skip_defaults=true)
+  }
+}
+
+///|
+fn AhpHost::merge_initial_session_config(
+  self : AhpHost,
+  client_config : Map[String, Json],
+) -> Json {
+  let merged : Map[String, Json] = Map([])
+  for k, v in self.session_config_defaults {
+    merged[k] = v
+  }
+  for k, v in client_config {
+    merged[k] = v
+  }
+  Json::object(merged)
+}
+
+///|
+/// 处理 `createSession`：创建会话与默认 `ahp-chat:` 频道；若是 ACP 后端则绑定共享 ACP 会话并同步配置。
 async fn AhpHost::handle_create_session(
   self : AhpHost,
   conn_group : @async.TaskGroup[Unit],
@@ -103,17 +189,7 @@ async fn AhpHost::handle_create_session(
     Some(_) => @rpc.invalid_params_error("field 'provider' must be a string")
   }
   let agent = self.resolve_agent(provider_opt)
-
-  let requested_dirs = optional_string_array(obj, "workingDirectories")
-  let working_directories : Array[String]? = if requested_dirs.length() > 0 {
-    Some([requested_dirs[0]])
-  } else {
-    match self.default_directory {
-      Some(dir) => Some([dir])
-      None => None
-    }
-  }
-
+  let working_directories = self.resolve_session_working_dirs(obj)
   let client_config : Map[String, Json] = match obj.get("config") {
     Some(Object(cfg)) => cfg
     None | Some(Null) => Map([])
@@ -129,7 +205,6 @@ async fn AhpHost::handle_create_session(
   let now = now_iso()
   let chat_resource = "ahp-chat:/chat-\{self.next_chat_seq}"
   self.next_chat_seq += 1
-
   let chat_state = @ahp.ChatState::{
     resource: chat_resource,
     title: "Chat",
@@ -146,53 +221,9 @@ async fn AhpHost::handle_create_session(
     acp_session: None,
   }
 
-  // 若配置了真实 ACP 后端，先启动/复用 ACP 会话并同步真实模型与配置 Schema，再应用客户端初始配置
-  if self.backend is BackendConfig::AcpCommand(
-      provider~,
-      command~,
-      args~,
-      auth_method~,
-      ..
-    ) {
-    let cwd = match working_directories {
-      Some(dirs) if dirs.length() > 0 => file_uri_to_path(dirs[0])
-      _ => @env.current_dir().unwrap_or(".")
-    }
-    let spawn_group = match self.bg_group {
-      Some(g) => g
-      None => conn_group
-    }
-    let acp_sess = self.start_acp_session(
-      spawn_group,
-      chat_record,
-      provider,
-      command,
-      args,
-      auth_method,
-      cwd,
-    ) catch {
-      err => {
-        if @async.is_being_cancelled() {
-          raise err
-        }
-        @rpc.rpc_error(
-          @rpc.internal_error,
-          "failed to start ACP agent: \{format_bridge_error(err)}",
-        )
-      }
-    }
-    if client_config.length() > 0 {
-      self.apply_acp_config_updates(acp_sess, client_config, skip_defaults=true)
-    }
-  }
-
-  let merged_config : Map[String, Json] = Map([])
-  for k, v in self.session_config_defaults {
-    merged_config[k] = v
-  }
-  for k, v in client_config {
-    merged_config[k] = v
-  }
+  self.attach_acp_to_new_chat(
+    conn_group, chat_record, working_directories, client_config,
+  )
 
   let session_state = @ahp.SessionState::{
     provider: agent.provider,
@@ -204,7 +235,7 @@ async fn AhpHost::handle_create_session(
     default_chat: chat_resource,
     working_directories,
     config_schema: self.session_config_schema,
-    config_values: Json::object(merged_config),
+    config_values: self.merge_initial_session_config(client_config),
   }
   let session_record = SessionRecord::{
     resource,
@@ -232,7 +263,7 @@ async fn AhpHost::handle_create_session(
 }
 
 ///|
-/// 处理 `disposeSession`：关闭关联 ACP 子进程、清理会话与 Chat，并广播移除通知。
+/// 处理 `disposeSession`：关闭关联 ACP 会话、清理内存状态并广播移除通知。
 async fn AhpHost::handle_dispose_session(
   self : AhpHost,
   params : Json?,
