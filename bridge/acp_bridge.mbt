@@ -8,13 +8,14 @@ priv struct PendingPermission {
 }
 
 ///|
-/// 绑定到单个 `ahp-chat:` 频道的活跃 ACP v1 子进程会话状态。
+/// 绑定到单个 `ahp-chat:` 频道的活跃 ACP v1 会话状态（多个 Chat 共享同一个预热好的 `AcpClient` 进程）。
 priv struct AcpChatSession {
   client : @acp.AcpClient
-  mut acp_session_id : String
+  acp_session_id : String
   mut markdown_part : @ahp.MarkdownPart?
   mut reasoning_part : @ahp.ReasoningPart?
-  mut model_config_id : String?
+  model_config_id : String?
+  mut current_model_id : String?
   tool_titles : Map[String, String]
   started_tools : Set[String]
   pending_permissions : Map[String, PendingPermission]
@@ -31,18 +32,30 @@ fn AcpChatSession::close_permissions(self : AcpChatSession) -> Unit {
 }
 
 ///|
-fn AcpChatSession::close(self : AcpChatSession) -> Unit {
-  self.close_permissions()
-  self.client.close()
+/// 关闭单个会话在 ACP 侧的资源（仅 `session/close`，保留共享常驻 ACP 进程供后续会话复用）。
+async fn AhpHost::dispose_acp_chat(self : AhpHost, chat : ChatRecord) -> Unit {
+  guard chat.acp_session is Some(acp_sess) else { return }
+  chat.acp_session = None
+  self.acp_session_to_chat.remove(acp_sess.acp_session_id)
+  acp_sess.close_permissions()
+  acp_sess.client.close_session(acp_sess.acp_session_id) catch {
+    err => if @async.is_being_cancelled() { raise err }
+  }
 }
 
 ///|
+/// 服务退出时统一关闭所有挂起权限并终止共享常驻 ACP 子进程。
 fn AhpHost::close_all_acp(self : AhpHost) -> Unit {
   for _, chat in self.chats {
     if chat.acp_session is Some(acp_sess) {
-      acp_sess.close()
+      acp_sess.close_permissions()
       chat.acp_session = None
     }
+  }
+  self.acp_session_to_chat.clear()
+  if self.shared_acp is Some(client) {
+    client.close()
+    self.shared_acp = None
   }
 }
 
@@ -50,7 +63,7 @@ fn AhpHost::close_all_acp(self : AhpHost) -> Unit {
 /// 将 `file:///path/to/dir` 转换为本地文件路径 `/path/to/dir`。
 fn file_uri_to_path(uri : String) -> String {
   if uri.has_prefix("file://") {
-    uri[7:].to_owned()
+    percent_decode_path(uri[7:].to_owned())
   } else {
     uri
   }
@@ -66,19 +79,24 @@ fn format_tool_json(json : Json?) -> String? {
 }
 
 ///|
-/// 从 ACP `session/new` 返回的 `configOptions` 或旧式 `models` 刷新根频道模型目录并广播 `root/agentsChanged`。
-async fn AhpHost::refresh_models_from_acp(
+/// 从 ACP `session/new` 返回的 `configOptions` 或旧式 `models` 提取模型列表与当前模型，
+/// 并通过 `root/agentsChanged` 刷新 VS Code 原生模型选择器。
+async fn AhpHost::sync_models_from_acp(
   self : AhpHost,
   provider : String,
-  acp_sess : AcpChatSession,
   sess_res : @acp.NewSessionResult,
-) -> Unit {
+) -> (String?, String?) {
   let discovered : Array[@ahp.SessionModelInfo] = []
+  let mut model_config_id : String? = None
+  let mut current_model_id : String? = None
 
   // 优先读取新式 configOptions 中 category == "model" 的选项
   for opt in sess_res.config_options {
     if opt.category == Some("model") || opt.id == "model" {
-      acp_sess.model_config_id = Some(opt.id)
+      model_config_id = Some(opt.id)
+      if opt.current_value.length() > 0 {
+        current_model_id = Some(opt.current_value)
+      }
       for choice in opt.options {
         discovered.push(@ahp.SessionModelInfo::{
           id: choice.value,
@@ -92,35 +110,141 @@ async fn AhpHost::refresh_models_from_acp(
 
   // 回退读取旧式 models.availableModels（兼容只返回 models 的 ACP Agent）
   if discovered.length() == 0 {
+    current_model_id = sess_res.current_model_id
     for m in sess_res.models {
       discovered.push(@ahp.SessionModelInfo::{ id: m.id, provider, name: m.name })
     }
   }
 
-  if discovered.length() == 0 {
-    return
+  if discovered.length() > 0 {
+    for i = 0; i < self.root_state.agents.length(); i = i + 1 {
+      let agent = self.root_state.agents[i]
+      if agent.provider == provider {
+        if agent.models != discovered {
+          self.root_state.agents[i] = @ahp.AgentInfo::{
+            provider: agent.provider,
+            display_name: agent.display_name,
+            description: agent.description,
+            models: discovered,
+          }
+          self.broadcast_action(
+            @ahp.root_channel,
+            @ahp.action_root_agents_changed(self.root_state.agents),
+          )
+        }
+        break
+      }
+    }
+  }
+  (model_config_id, current_model_id)
+}
+
+///|
+/// 确保共享常驻 `AcpClient` 已启动并完成 `initialize` 与（可选）`authenticate`。
+/// 使用 `acp_start_lock` 串行化初始化，避免后台预热与首条 `createSession` 并发拉起两个子进程。
+async fn AhpHost::ensure_shared_acp(
+  self : AhpHost,
+  group : @async.TaskGroup[Unit],
+  command : String,
+  args : Array[String],
+  auth_method : String?,
+) -> @acp.AcpClient {
+  self.acp_start_lock.acquire()
+  defer self.acp_start_lock.release()
+
+  if self.shared_acp is Some(existing) {
+    return existing
   }
 
-  for i = 0; i < self.root_state.agents.length(); i = i + 1 {
-    let agent = self.root_state.agents[i]
-    if agent.provider == provider {
-      self.root_state.agents[i] = @ahp.AgentInfo::{
-        provider: agent.provider,
-        display_name: agent.display_name,
-        description: agent.description,
-        models: discovered,
+  let started = now_ms()
+  self.log("[acp] spawning shared process: \{command} \{args.join(" ")}")
+  let client = @acp.AcpClient::spawn(
+    group,
+    command,
+    args,
+    on_stderr=line => self.log("[acp stderr] \{line.trim()}"),
+  )
+  // `errdefer`：握手或认证失败/取消时自动关闭子进程，成功返回后不触发
+  errdefer client.close()
+
+  self.shared_acp_gen += 1
+  let my_gen = self.shared_acp_gen
+
+  // 共享收消息循环：按 `sessionId` 将多会话的 update 与权限请求路由到对应 Chat
+  group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+    defer {
+      if self.shared_acp_gen == my_gen {
+        self.shared_acp = None
+        for _, chat in self.chats {
+          if chat.acp_session is Some(s) {
+            s.close_permissions()
+            chat.acp_session = None
+          }
+        }
+        self.acp_session_to_chat.clear()
       }
-      self.broadcast_action(
-        @ahp.root_channel,
-        @ahp.action_root_agents_changed(self.root_state.agents),
-      )
-      break
     }
+    client.run(
+      on_update=async fn(note) { self.route_acp_update(note) },
+      on_permission=async fn(req) { self.route_acp_permission(req) },
+    )
+  })
+
+  let init_res = client.initialize()
+  if init_res.auth_methods.length() > 0 {
+    let chosen_auth = match auth_method {
+      Some(m) => m
+      None => init_res.auth_methods[0].id
+    }
+    self.log("[acp] authenticating shared process with '\{chosen_auth}'")
+    client.authenticate(chosen_auth)
+  }
+
+  self.shared_acp = Some(client)
+  let elapsed = now_ms() - started
+  self.log("[acp] shared process warm and ready (\{elapsed}ms)")
+  client
+}
+
+///|
+/// 服务启动后后台预热共享 ACP 进程，并探测一次模型目录让 VS Code 连上就能看到真实模型。
+async fn AhpHost::prewarm_acp(
+  self : AhpHost,
+  group : @async.TaskGroup[Unit],
+  provider : String,
+  command : String,
+  args : Array[String],
+  auth_method : String?,
+) -> Unit {
+  let client = self.ensure_shared_acp(group, command, args, auth_method) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      self.log("[acp] prewarm failed (will retry on createSession): \{err}")
+      return
+    }
+  }
+  let cwd = match self.default_directory {
+    Some(uri) => file_uri_to_path(uri)
+    None => @env.current_dir().unwrap_or(".")
+  }
+  let probe = client.new_session(cwd) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      return
+    }
+  }
+  let _ = self.sync_models_from_acp(provider, probe)
+  client.close_session(probe.session_id) catch {
+    err => if @async.is_being_cancelled() { raise err }
   }
 }
 
 ///|
-/// 启动 ACP v1 子进程并完成 `initialize` →（可选）`authenticate` → `session/new`。
+/// 在已预热的共享 ACP 进程上快速创建新会话（仅一次 `session/new` RTT，省去冷启动）。
 async fn AhpHost::start_acp_session(
   self : AhpHost,
   group : @async.TaskGroup[Unit],
@@ -131,59 +255,59 @@ async fn AhpHost::start_acp_session(
   auth_method : String?,
   cwd : String,
 ) -> AcpChatSession {
-  self.log("[acp] spawning \{command} (cwd=\{cwd})")
-  let client = @acp.AcpClient::spawn(
-    group,
-    command,
-    args,
-    cwd=cwd,
-    on_stderr=line => self.log("[acp stderr] \{line.trim()}"),
-  )
-  // `errdefer`：后续握手或建会话任一步失败/取消时自动关闭子进程，成功返回则不触发
-  errdefer client.close()
+  let client = self.ensure_shared_acp(group, command, args, auth_method)
+  let started = now_ms()
+  let sess_res = client.new_session(cwd)
+  let elapsed = now_ms() - started
+  self.log("[acp] session ready: \{sess_res.session_id} (\{elapsed}ms)")
 
+  let (model_config_id, current_model_id) = self.sync_models_from_acp(
+    provider, sess_res,
+  )
   let acp_sess = AcpChatSession::{
     client,
-    acp_session_id: "",
+    acp_session_id: sess_res.session_id,
     markdown_part: None,
     reasoning_part: None,
-    model_config_id: None,
+    model_config_id,
+    current_model_id,
     tool_titles: {},
     started_tools: Set([]),
     pending_permissions: {},
   }
-  let chat_uri = chat.resource
-
-  // 启动 ACP 收消息循环，将 session/update 与 session/request_permission 桥接到 AHP
-  group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
-    client.run(
-      on_update=async fn(note) {
-        self.handle_acp_update(chat_uri, acp_sess, note)
-      },
-      on_permission=async fn(req) {
-        self.handle_acp_permission(chat_uri, acp_sess, req)
-      },
-    )
-  })
-
-  let init_res = client.initialize()
-
-  // 若 Agent 声明了 authMethods（如 agy acp 的 oauth-personal），先调用 authenticate
-  if init_res.auth_methods.length() > 0 {
-    let chosen_auth = match auth_method {
-      Some(m) => m
-      None => init_res.auth_methods[0].id
-    }
-    self.log("[acp] authenticating with method '\{chosen_auth}'")
-    client.authenticate(chosen_auth)
-  }
-
-  let sess_res = client.new_session(cwd)
-  self.log("[acp] session ready: \{sess_res.session_id}")
-  acp_sess.acp_session_id = sess_res.session_id
   chat.acp_session = Some(acp_sess)
-  self.refresh_models_from_acp(provider, acp_sess, sess_res)
+  self.acp_session_to_chat[sess_res.session_id] = chat.resource
   acp_sess
+}
+
+///|
+async fn AhpHost::route_acp_update(
+  self : AhpHost,
+  note : @acp.SessionNotification,
+) -> Unit {
+  guard self.acp_session_to_chat.get(note.session_id) is Some(chat_uri) else {
+    return
+  }
+  guard self.chats.get(chat_uri) is Some(chat) else { return }
+  guard chat.acp_session is Some(acp_sess) else { return }
+  self.handle_acp_update(chat_uri, chat, acp_sess, note)
+}
+
+///|
+async fn AhpHost::route_acp_permission(
+  self : AhpHost,
+  req : @acp.PermissionRequest,
+) -> @acp.PermissionOutcome {
+  guard self.acp_session_to_chat.get(req.session_id) is Some(chat_uri) else {
+    return @acp.PermissionOutcome::Cancelled
+  }
+  guard self.chats.get(chat_uri) is Some(chat) else {
+    return @acp.PermissionOutcome::Cancelled
+  }
+  guard chat.acp_session is Some(acp_sess) else {
+    return @acp.PermissionOutcome::Cancelled
+  }
+  self.handle_acp_permission(chat_uri, chat, acp_sess, req)
 }
 
 ///|
@@ -191,11 +315,10 @@ async fn AhpHost::start_acp_session(
 async fn AhpHost::handle_acp_update(
   self : AhpHost,
   chat_uri : String,
+  chat : ChatRecord,
   acp_sess : AcpChatSession,
   note : @acp.SessionNotification,
 ) -> Unit {
-  guard self.chats.get(chat_uri) is Some(chat) else { return }
-
   // 标题更新不依赖 activeTurn
   if note.update is @acp.SessionUpdate::SessionInfoUpdate(Some(title)) {
     chat.state.title = title
@@ -378,12 +501,10 @@ async fn AhpHost::handle_acp_update(
 async fn AhpHost::handle_acp_permission(
   self : AhpHost,
   chat_uri : String,
+  chat : ChatRecord,
   acp_sess : AcpChatSession,
   req : @acp.PermissionRequest,
 ) -> @acp.PermissionOutcome {
-  guard self.chats.get(chat_uri) is Some(chat) else {
-    return @acp.PermissionOutcome::Cancelled
-  }
   guard chat.state.active_turn is Some(active) else {
     return @acp.PermissionOutcome::Cancelled
   }
@@ -532,33 +653,49 @@ async fn AhpHost::run_acp_prompt(
   acp_sess.markdown_part = None
   acp_sess.reasoning_part = None
 
-  // 若用户在 VS Code 模型选择器里指定了非默认模型，先通知 ACP 切换模型
-  if requested_model is Some(model_id) && model_id != "default" {
+  // 仅当用户显式选择了与当前不同的模型时才发切换请求，避免首轮多一次多余 RTT
+  if requested_model is Some(model_id) &&
+    model_id != "default" &&
+    Some(model_id) != acp_sess.current_model_id {
     match acp_sess.model_config_id {
       Some(cfg_id) => {
-        let _ = acp_sess.client.set_config_option(
-          acp_sess.acp_session_id,
-          cfg_id,
-          model_id,
-        ) catch {
+        let switched : Bool = try {
+          let _ = acp_sess.client.set_config_option(
+            acp_sess.acp_session_id,
+            cfg_id,
+            model_id,
+          )
+          true
+        } catch {
           err => {
             if @async.is_being_cancelled() {
               raise err
             }
             self.log("[acp] set_config_option(model=\{model_id}) failed: \{err}")
-            []
+            false
           }
         }
+        if switched {
+          acp_sess.current_model_id = Some(model_id)
+        }
       }
-      None =>
-        acp_sess.client.set_model(acp_sess.acp_session_id, model_id) catch {
+      None => {
+        let switched : Bool = try {
+          acp_sess.client.set_model(acp_sess.acp_session_id, model_id)
+          true
+        } catch {
           err => {
             if @async.is_being_cancelled() {
               raise err
             }
             self.log("[acp] set_model(\{model_id}) failed: \{err}")
+            false
           }
         }
+        if switched {
+          acp_sess.current_model_id = Some(model_id)
+        }
+      }
     }
   }
 

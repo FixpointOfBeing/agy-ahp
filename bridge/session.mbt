@@ -217,10 +217,8 @@ async fn AhpHost::handle_dispose_session(
   }
 
   for chat_summary in session.state.chats {
-    if self.chats.get(chat_summary.resource) is Some(chat_rec) &&
-      chat_rec.acp_session is Some(acp_sess) {
-      acp_sess.close()
-      chat_rec.acp_session = None
+    if self.chats.get(chat_summary.resource) is Some(chat_rec) {
+      self.dispose_acp_chat(chat_rec)
     }
     self.chats.remove(chat_summary.resource)
   }

@@ -52,6 +52,10 @@ pub struct AhpHost {
   priv backend : BackendConfig
   priv on_log : ((String) -> Unit)?
   priv mut bg_group : @async.TaskGroup[Unit]?
+  priv acp_start_lock : @async.Mutex
+  priv mut shared_acp : @acp.AcpClient?
+  priv mut shared_acp_gen : Int
+  priv acp_session_to_chat : Map[String, String]
   priv mut next_conn_id : Int
   priv mut next_chat_seq : Int
   priv mut next_part_seq : Int
@@ -81,6 +85,10 @@ fn AhpHost::from_backend(
     backend,
     on_log,
     bg_group: None,
+    acp_start_lock: @async.Mutex::Mutex(),
+    shared_acp: None,
+    shared_acp_gen: 0,
+    acp_session_to_chat: {},
     next_conn_id: 1,
     next_chat_seq: 1,
     next_part_seq: 1,
@@ -132,7 +140,9 @@ pub fn AhpHost::new_acp(
 }
 
 ///|
-/// 在宿主级结构化并发作用域中运行 `body`：使 ACP 子进程跨 WebSocket 重连存活，并在退出时统一清理。
+/// 在宿主级结构化并发作用域中运行 `body`：
+/// - 启动后台预热常驻 ACP 进程（提前完成 `spawn + initialize + authenticate` 省去首轮 ~6s 冷启动）
+/// - 使 ACP 进程跨 WebSocket 重连存活，并在退出时统一优雅关闭
 pub async fn AhpHost::with_background_group(
   self : AhpHost,
   body : async () -> Unit,
@@ -142,6 +152,17 @@ pub async fn AhpHost::with_background_group(
     defer {
       self.close_all_acp()
       self.bg_group = None
+    }
+    if self.backend is BackendConfig::AcpCommand(
+        provider~,
+        command~,
+        args~,
+        auth_method~,
+        ..
+      ) {
+      group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+        self.prewarm_acp(group, provider, command, args, auth_method)
+      })
     }
     body()
   })
