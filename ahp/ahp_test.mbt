@@ -119,3 +119,87 @@ test "RootState, Snapshot, and InitializeResult serialize to AHP 1.2.0 wire JSON
   })
   assert_eq(init_res.to_json(), expected)
 }
+
+///|
+test "format_iso8601_utc formats epoch, leap day, and regular timestamps" {
+  assert_eq(@ahp.format_iso8601_utc(0L), "1970-01-01T00:00:00.000Z")
+  // 2024-02-29T23:59:59.456Z = 1709251199456 ms
+  assert_eq(@ahp.format_iso8601_utc(1709251199456L), "2024-02-29T23:59:59.456Z")
+  // 2026-12-27T12:30:05.007Z = 1798374605007 ms
+  assert_eq(@ahp.format_iso8601_utc(1798374605007L), "2026-12-27T12:30:05.007Z")
+}
+
+///|
+test "SessionStatus bitmask helpers preserve IsRead and IsArchived flags" {
+  let read_idle = @ahp.with_status_flag(
+    @ahp.status_idle,
+    @ahp.status_is_read,
+    true,
+  )
+  assert_eq(read_idle, 33)
+
+  let read_in_progress = @ahp.with_activity_status(
+    read_idle,
+    @ahp.status_in_progress,
+  )
+  assert_eq(read_in_progress, 40)
+
+  let unread_in_progress = @ahp.with_status_flag(
+    read_in_progress,
+    @ahp.status_is_read,
+    false,
+  )
+  assert_eq(unread_in_progress, 8)
+}
+
+///|
+test "ChatState and ActionEnvelope serialize to AHP wire JSON" {
+  let part = @ahp.MarkdownPart::{ id: "p1", content: "hello" }
+  let active = @ahp.ActiveTurn::{
+    id: "t1",
+    started_at: "2026-12-27T12:00:00.000Z",
+    message: Json::object({
+      "text": Json::string("hi"),
+      "origin": Json::object({ "kind": Json::string("user") }),
+    }),
+    response_parts: [part],
+  }
+  let chat = @ahp.ChatState::{
+    resource: "ahp-chat:/c1",
+    title: "Chat",
+    status: @ahp.status_in_progress,
+    modified_at: "2026-12-27T12:00:00.000Z",
+    working_directories: None,
+    turns: [],
+    active_turn: Some(active),
+  }
+  guard chat.to_json() is Object(chat_obj) else { abort("expected object") }
+  assert_eq(chat_obj.get("resource"), Some(Json::string("ahp-chat:/c1")))
+  assert_eq(chat_obj.get("status"), Some(Json::number(8.0)))
+  assert_true(chat_obj.get("activeTurn") is Some(Object(_)))
+
+  let env = @ahp.ActionEnvelope::{
+    channel: "ahp-chat:/c1",
+    action: @ahp.action_chat_delta("t1", "p1", " world"),
+    server_seq: 3,
+    origin: Some(@ahp.ActionOrigin::{ client_id: "client-1", client_seq: 2 }),
+    rejection_reason: None,
+  }
+  assert_eq(
+    env.to_json(),
+    Json::object({
+      "channel": Json::string("ahp-chat:/c1"),
+      "action": Json::object({
+        "type": Json::string("chat/delta"),
+        "turnId": Json::string("t1"),
+        "partId": Json::string("p1"),
+        "content": Json::string(" world"),
+      }),
+      "serverSeq": Json::number(3.0),
+      "origin": Json::object({
+        "clientId": Json::string("client-1"),
+        "clientSeq": Json::number(2.0),
+      }),
+    }),
+  )
+}

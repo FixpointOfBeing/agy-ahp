@@ -7,7 +7,21 @@ import {
 }
 
 // Values
+pub fn action_chat_delta(String, String, String) -> @json.Json
+
+pub fn action_chat_response_part(String, MarkdownPart) -> @json.Json
+
+pub fn action_chat_turn_cancelled(String, Int64) -> @json.Json
+
+pub fn action_chat_turn_complete(String, Int64) -> @json.Json
+
+pub fn action_root_active_sessions_changed(Int32) -> @json.Json
+
+pub fn action_session_chat_updated(String, @json.Json) -> @json.Json
+
 pub fn compare_semver(SemVer, SemVer) -> Int32
+
+pub fn format_iso8601_utc(Int64) -> String
 
 pub fn negotiate_protocol_version(Array[String]) -> String? raise InvalidProtocolVersion
 
@@ -17,7 +31,25 @@ pub let protocol_version : String
 
 pub let root_channel : String
 
+pub let status_activity_mask : Int32
+
+pub let status_error : Int32
+
+pub let status_idle : Int32
+
+pub let status_in_progress : Int32
+
+pub let status_input_needed : Int32
+
+pub let status_is_archived : Int32
+
+pub let status_is_read : Int32
+
 pub let supported_protocol_versions : Array[String]
+
+pub fn with_activity_status(Int32, Int32) -> Int32
+
+pub fn with_status_flag(Int32, Int32, Bool) -> Int32
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -27,6 +59,32 @@ pub suberror InvalidProtocolVersion {
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub(all) struct ActionEnvelope {
+  channel : String
+  action : @json.Json
+  server_seq : Int64
+  origin : ActionOrigin?
+  rejection_reason : String?
+}
+pub fn ActionEnvelope::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ActionOrigin {
+  client_id : String
+  client_seq : Int64
+}
+pub fn ActionOrigin::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ActiveTurn {
+  id : String
+  started_at : String
+  message : @json.Json
+  response_parts : Array[MarkdownPart]
+}
+pub fn ActiveTurn::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
 pub(all) struct AgentInfo {
   provider : String
   display_name : String
@@ -34,6 +92,40 @@ pub(all) struct AgentInfo {
   models : Array[SessionModelInfo]
 }
 pub fn AgentInfo::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChatState {
+  resource : String
+  mut title : String
+  mut status : Int32
+  mut modified_at : String
+  working_directories : Array[String]?
+  turns : Array[CompletedTurn]
+  mut active_turn : ActiveTurn?
+}
+pub fn ChatState::to_json(Self) -> @json.Json
+pub fn ChatState::to_summary(Self) -> ChatSummary
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChatSummary {
+  resource : String
+  title : String
+  status : Int32
+  modified_at : String
+  working_directories : Array[String]?
+}
+pub fn ChatSummary::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CompletedTurn {
+  id : String
+  started_at : String
+  duration : Int64
+  message : @json.Json
+  response_parts : Array[MarkdownPart]
+  state : TurnState
+}
+pub fn CompletedTurn::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
 pub(all) struct InitializeResult {
@@ -47,9 +139,16 @@ pub(all) struct InitializeResult {
 pub fn InitializeResult::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
+pub(all) struct MarkdownPart {
+  id : String
+  mut content : String
+}
+pub fn MarkdownPart::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
 pub(all) struct RootState {
   agents : Array[AgentInfo]
-  active_sessions : Int32
+  mut active_sessions : Int32
 }
 pub fn RootState::to_json(Self) -> @json.Json
 
@@ -68,6 +167,14 @@ pub(all) struct ServerInfo {
 pub fn ServerInfo::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
+pub(all) enum SessionLifecycle {
+  Creating
+  Ready
+  Failed
+}
+pub fn SessionLifecycle::to_wire_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub(all) struct SessionModelInfo {
   id : String
   provider : String
@@ -76,12 +183,48 @@ pub(all) struct SessionModelInfo {
 pub fn SessionModelInfo::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
+pub(all) struct SessionState {
+  provider : String
+  mut title : String
+  mut status : Int32
+  mut lifecycle : SessionLifecycle
+  active_clients : Array[@json.Json]
+  chats : Array[ChatSummary]
+  default_chat : String
+  working_directories : Array[String]?
+  config_values : @json.Json
+}
+pub fn SessionState::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SessionSummary {
+  resource : String
+  provider : String
+  title : String
+  status : Int32
+  created_at : String
+  modified_at : String
+  working_directories : Array[String]?
+  chats : Array[ChatSummary]
+  default_chat : String
+}
+pub fn SessionSummary::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Snapshot {
   resource : String
   state : @json.Json
   from_seq : Int64
 }
 pub fn Snapshot::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TurnState {
+  Complete
+  Cancelled
+  Error
+}
+pub fn TurnState::to_wire_string(Self) -> String
 
 // Type aliases
 
