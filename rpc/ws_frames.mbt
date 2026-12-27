@@ -1,9 +1,6 @@
 ///|
-/// WebSocket adapter implementing `@peer.Frames` for `moonbitstack/moonjrpc`.
-///
-/// Each WebSocket message carries one JSON-RPC 2.0 frame. Optional `on_recv`
-/// and `on_send` wire-tap callbacks let servers/tools inspect raw JSON-RPC
-/// traffic without altering framing behavior.
+/// WebSocket 帧读写封装：每条 WebSocket 文本消息对应一帧 JSON-RPC 2.0 报文。
+/// 可选的 `on_recv` / `on_send` 回调用于原始报文抓包日志，不影响协议行为。
 pub struct WsFrames {
   conn : @websocket.Conn
   on_recv : ((String) -> Unit)?
@@ -20,12 +17,14 @@ pub fn WsFrames::new(
 }
 
 ///|
-pub impl @peer.Frames for WsFrames with fn read(self : WsFrames) -> String? {
+/// 读取下一条 WebSocket 文本帧；另一端正常关闭连接时返回 `None`。
+pub async fn WsFrames::read(self : WsFrames) -> String? {
   let msg = self.conn.recv() catch {
     @websocket.ConnectionClosed(_, _) => return None
     err => raise err
   }
-  let text = msg.read_all().text() catch { _ => "\u{FFFD}" }
+  // 非法 UTF-8 时返回空串，让上层 JSON 解析统一按规范回复 -32700 (Parse error)
+  let text = msg.read_all().text() catch { _ => "" }
   if self.on_recv is Some(hook) {
     hook(text)
   }
@@ -33,10 +32,8 @@ pub impl @peer.Frames for WsFrames with fn read(self : WsFrames) -> String? {
 }
 
 ///|
-pub impl @peer.Frames for WsFrames with fn write(
-  self : WsFrames,
-  text : String,
-) -> Unit {
+/// 发送一条 WebSocket 文本帧。
+pub async fn WsFrames::write(self : WsFrames, text : String) -> Unit {
   if self.on_send is Some(hook) {
     hook(text)
   }

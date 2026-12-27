@@ -1,9 +1,11 @@
-// Transport-agnostic JSON-RPC 2.0 wrapper on top of moonbitstack/moonjrpc
-// for both AHP (WebSocket) and ACP (stdio NDJSON lines).
+// Transport-agnostic JSON-RPC 2.0 endpoint on top of moonbitstack/moonjrpc
+// (message codec + Frames trait) for both AHP (WebSocket) and ACP (stdio NDJSON lines).
 
 import {
+  "moonbitlang/core/json",
   "moonbitstack/moonjrpc",
   "moonbitstack/moonjrpc/peer",
+  "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/async/io",
   "moonbitlang/async/websocket",
