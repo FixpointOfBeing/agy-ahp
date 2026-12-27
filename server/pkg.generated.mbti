@@ -1,0 +1,32 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/server"
+
+import {
+  "fixpointofbeing/agy-ahp/bridge",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AhpServer {
+  // private fields
+}
+pub async fn AhpServer::bind(ServerConfig, @bridge.AhpHost) -> Self
+pub fn AhpServer::close(Self) -> Unit
+pub fn AhpServer::port(Self) -> Int32
+pub async fn AhpServer::run(Self) -> Unit
+
+pub(all) struct ServerConfig {
+  host : String
+  port : Int32
+  ws_path : String
+  auth_token : String?
+  on_log : ((String) -> Unit)?
+}
+pub fn ServerConfig::default(on_log? : (String) -> Unit) -> Self
+
+// Type aliases
+
+// Traits
