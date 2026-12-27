@@ -1,0 +1,167 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fixpointofbeing/agy-ahp/acp"
+
+import {
+  "fixpointofbeing/agy-ahp/rpc",
+  "moonbitlang/async",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn parse_initialize_result(@json.Json) -> InitializeResult raise AcpError
+
+pub fn parse_new_session_result(@json.Json) -> NewSessionResult raise AcpError
+
+pub fn parse_permission_request(@json.Json?) -> PermissionRequest raise AcpError
+
+pub fn parse_session_notification(@json.Json?) -> SessionNotification?
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror AcpError {
+  ProtocolError(String)
+}
+
+// Types and methods
+pub struct AcpClient {
+  // private fields
+}
+pub async fn AcpClient::authenticate(Self, String, timeout_ms? : Int32) -> Unit
+pub async fn AcpClient::cancel(Self, String) -> Unit
+pub fn AcpClient::close(Self) -> Unit
+pub async fn AcpClient::close_session(Self, String, timeout_ms? : Int32) -> Unit
+pub fn AcpClient::from_endpoint(@rpc.Endpoint) -> Self
+pub async fn AcpClient::initialize(Self, client_name? : String, client_version? : String, timeout_ms? : Int32) -> InitializeResult
+pub async fn AcpClient::new_session(Self, String, timeout_ms? : Int32) -> NewSessionResult
+pub async fn AcpClient::prompt(Self, String, String) -> String
+pub async fn AcpClient::run(Self, on_update? : async (SessionNotification) -> Unit, on_permission? : async (PermissionRequest) -> PermissionOutcome) -> Unit
+pub async fn AcpClient::set_config_option(Self, String, String, String, timeout_ms? : Int32) -> Array[ConfigOption]
+pub async fn AcpClient::set_mode(Self, String, String, timeout_ms? : Int32) -> Unit
+pub async fn AcpClient::set_model(Self, String, String, timeout_ms? : Int32) -> Unit
+pub async fn AcpClient::spawn(@async.TaskGroup[Unit], String, Array[String], cwd? : StringView, on_stderr? : (String) -> Unit) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AgentInfo {
+  name : String
+  version : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AuthMethod {
+  id : String
+  name : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ConfigOption {
+  id : String
+  name : String
+  category : String?
+  kind : String
+  current_value : String
+  options : Array[ConfigOptionValue]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ConfigOptionValue {
+  value : String
+  name : String
+  description : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InitializeResult {
+  protocol_version : Int32
+  agent_info : AgentInfo?
+  auth_methods : Array[AuthMethod]
+  load_session : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ModeOption {
+  id : String
+  name : String
+  description : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ModelOption {
+  id : String
+  name : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NewSessionResult {
+  session_id : String
+  config_options : Array[ConfigOption]
+  models : Array[ModelOption]
+  current_model_id : String?
+  modes : Array[ModeOption]
+  current_mode_id : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PermissionOption {
+  option_id : String
+  name : String
+  kind : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PermissionOutcome {
+  Selected(String)
+  Cancelled
+}
+pub fn PermissionOutcome::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PermissionRequest {
+  session_id : String
+  tool_call_id : String
+  title : String
+  tool_name : String?
+  raw_input : @json.Json?
+  options : Array[PermissionOption]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SessionNotification {
+  session_id : String
+  update : SessionUpdate
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SessionUpdate {
+  AgentMessageChunk(String)
+  AgentThoughtChunk(String)
+  ToolCall(ToolCallEvent)
+  ToolCallUpdate(ToolCallEvent)
+  UsageUpdate(UsageEvent)
+  SessionInfoUpdate(String?)
+  ConfigOptionUpdate(Array[ConfigOption])
+  CurrentModeUpdate(String)
+  Other(String, @json.Json)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ToolCallEvent {
+  tool_call_id : String
+  title : String?
+  tool_name : String?
+  status : String?
+  raw_input : @json.Json?
+  raw_output : @json.Json?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UsageEvent {
+  used : Int64?
+  size : Int64?
+  input_tokens : Int64?
+  output_tokens : Int64?
+}
+
+// Type aliases
+
+// Traits
