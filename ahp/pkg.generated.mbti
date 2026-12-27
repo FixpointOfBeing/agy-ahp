@@ -11,11 +11,15 @@ pub fn action_chat_delta(String, String, String) -> @json.Json
 
 pub fn action_chat_error(String, Int64, String, String) -> @json.Json
 
+pub fn action_chat_is_read_changed(Bool) -> @json.Json
+
 pub fn action_chat_reasoning(String, String, String) -> @json.Json
 
 pub fn action_chat_response_part(String, ResponsePart) -> @json.Json
 
 pub fn action_chat_tool_call_complete(String, String, Bool, String, output_text? : String) -> @json.Json
+
+pub fn action_chat_tool_call_confirmed(String, String, Bool, confirmed? : String, selected_option_id? : String, reason? : String) -> @json.Json
 
 pub fn action_chat_tool_call_ready(String, String, String, tool_input? : String, confirmed? : String, options? : Array[@json.Json]) -> @json.Json
 
@@ -25,6 +29,8 @@ pub fn action_chat_turn_cancelled(String, Int64) -> @json.Json
 
 pub fn action_chat_turn_complete(String, Int64) -> @json.Json
 
+pub fn action_chat_turn_started(String, String, String, model_id? : String, provider? : String) -> @json.Json
+
 pub fn action_chat_usage(String, input_tokens? : Int64, output_tokens? : Int64, used? : Int64, size? : Int64) -> @json.Json
 
 pub fn action_root_active_sessions_changed(Int32) -> @json.Json
@@ -33,11 +39,55 @@ pub fn action_root_agents_changed(Array[AgentInfo]) -> @json.Json
 
 pub fn action_session_chat_updated(String, @json.Json) -> @json.Json
 
+pub fn action_session_config_changed(@json.Json) -> @json.Json
+
+pub fn action_session_is_archived_changed(Bool) -> @json.Json
+
+pub fn action_session_is_read_changed(Bool) -> @json.Json
+
 pub fn action_session_title_changed(String) -> @json.Json
+
+pub let code_already_exists : Int32
+
+pub let code_auth_required : Int32
+
+pub let code_conflict : Int32
+
+pub let code_internal_error : Int32
+
+pub let code_invalid_params : Int32
+
+pub let code_invalid_request : Int32
+
+pub let code_method_not_found : Int32
+
+pub let code_model_source_unavailable : Int32
+
+pub let code_not_found : Int32
+
+pub let code_parse_error : Int32
+
+pub let code_permission_denied : Int32
+
+pub let code_provider_not_found : Int32
+
+pub let code_repository_not_found : Int32
+
+pub let code_session_already_exists : Int32
+
+pub let code_session_not_found : Int32
+
+pub let code_tcp_connection_open_failed : Int32
+
+pub let code_turn_in_progress : Int32
+
+pub let code_unsupported_protocol_version : Int32
 
 pub fn compare_semver(SemVer, SemVer) -> Int32
 
 pub fn format_iso8601_utc(Int64) -> String
+
+pub fn is_client_dispatchable(String) -> Bool
 
 pub fn negotiate_protocol_version(Array[String]) -> String? raise InvalidProtocolVersion
 
@@ -75,6 +125,11 @@ pub fn with_status_flag(Int32, Int32, Bool) -> Int32
 
 // Errors
 #derive(Eq, @debug.Debug)
+pub suberror AhpDecodeError {
+  DecodeError(String)
+}
+
+#derive(Eq, @debug.Debug)
 pub suberror InvalidProtocolVersion {
   InvalidProtocolVersion(String)
 }
@@ -88,6 +143,7 @@ pub(all) struct ActionEnvelope {
   origin : ActionOrigin?
   rejection_reason : String?
 }
+pub fn ActionEnvelope::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ActionEnvelope::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -95,6 +151,7 @@ pub(all) struct ActionOrigin {
   client_id : String
   client_seq : Int64
 }
+pub fn ActionOrigin::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ActionOrigin::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -105,6 +162,7 @@ pub(all) struct ActiveTurn {
   response_parts : Array[ResponsePart]
   usage : @json.Json?
 }
+pub fn ActiveTurn::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ActiveTurn::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -114,6 +172,7 @@ pub(all) struct AgentInfo {
   description : String
   models : Array[SessionModelInfo]
 }
+pub fn AgentInfo::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn AgentInfo::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -126,6 +185,7 @@ pub(all) struct ChatState {
   turns : Array[CompletedTurn]
   active_turn : ActiveTurn?
 }
+pub fn ChatState::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ChatState::to_json(Self) -> @json.Json
 pub fn ChatState::to_summary(Self) -> ChatSummary
 
@@ -137,6 +197,7 @@ pub(all) struct ChatSummary {
   modified_at : String
   working_directories : Array[String]?
 }
+pub fn ChatSummary::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ChatSummary::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -149,7 +210,16 @@ pub(all) struct CompletedTurn {
   usage : @json.Json?
   state : TurnState
 }
+pub fn CompletedTurn::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn CompletedTurn::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DirectoryEntry {
+  name : String
+  entry_type : String
+}
+pub fn DirectoryEntry::from_json(@json.Json) -> Self raise AhpDecodeError
+pub fn DirectoryEntry::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
 pub(all) struct InitializeResult {
@@ -160,6 +230,7 @@ pub(all) struct InitializeResult {
   default_directory : String?
   path_style : String?
 }
+pub fn InitializeResult::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn InitializeResult::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -177,12 +248,41 @@ pub(all) struct ReasoningPart {
 pub fn ReasoningPart::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ResolvedSessionConfig {
+  schema : @json.Json
+  values : @json.Json
+}
+pub fn ResolvedSessionConfig::from_json(@json.Json) -> Self raise AhpDecodeError
+pub fn ResolvedSessionConfig::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ResourceContent {
+  data : String
+  encoding : String
+  content_type : String
+}
+pub fn ResourceContent::from_json(@json.Json) -> Self raise AhpDecodeError
+pub fn ResourceContent::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ResourceMetadata {
+  uri : String
+  resource_type : String
+  size : Int64?
+  mtime : String?
+  ctime : String?
+}
+pub fn ResourceMetadata::from_json(@json.Json) -> Self raise AhpDecodeError
+pub fn ResourceMetadata::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
 pub(all) enum ResponsePart {
   Markdown(MarkdownPart)
   Reasoning(ReasoningPart)
   ToolCall(ToolCallPart)
   Error(@json.Json)
 }
+pub fn ResponsePart::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ResponsePart::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -190,6 +290,7 @@ pub(all) struct RootState {
   agents : Array[AgentInfo]
   active_sessions : Int32
 }
+pub fn RootState::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn RootState::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -204,6 +305,7 @@ pub(all) struct ServerInfo {
   name : String
   version : String
 }
+pub fn ServerInfo::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ServerInfo::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -212,6 +314,7 @@ pub(all) enum SessionLifecycle {
   Ready
   Failed
 }
+pub fn SessionLifecycle::from_wire_string(String) -> Self raise AhpDecodeError
 pub fn SessionLifecycle::to_wire_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -220,6 +323,7 @@ pub(all) struct SessionModelInfo {
   provider : String
   name : String
 }
+pub fn SessionModelInfo::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn SessionModelInfo::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -235,6 +339,7 @@ pub(all) struct SessionState {
   config_schema : @json.Json
   config_values : @json.Json
 }
+pub fn SessionState::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn SessionState::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -249,6 +354,7 @@ pub(all) struct SessionSummary {
   chats : Array[ChatSummary]
   default_chat : String
 }
+pub fn SessionSummary::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn SessionSummary::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -257,6 +363,7 @@ pub(all) struct Snapshot {
   state : @json.Json
   from_seq : Int64
 }
+pub fn Snapshot::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn Snapshot::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -274,6 +381,7 @@ pub(all) struct ToolCallPart {
   content : Array[@json.Json]?
   cancellation_reason : String?
 }
+pub fn ToolCallPart::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ToolCallPart::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
@@ -282,6 +390,7 @@ pub(all) enum TurnState {
   Cancelled
   Error
 }
+pub fn TurnState::from_wire_string(String) -> Self raise AhpDecodeError
 pub fn TurnState::to_wire_string(Self) -> String
 
 // Type aliases

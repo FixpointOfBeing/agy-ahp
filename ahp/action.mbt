@@ -252,3 +252,112 @@ pub fn action_chat_error(
     "part": part,
   })
 }
+
+///|
+/// 客户端动作构造器：发起新 Turn（`chat/turnStarted`）。
+pub fn action_chat_turn_started(
+  turn_id : String,
+  started_at : String,
+  text : String,
+  model_id? : String,
+  provider? : String,
+) -> Json {
+  let msg : Map[String, Json] = {
+    "text": Json::string(text),
+    "origin": Json::object({ "kind": Json::string("user") }),
+  }
+  if model_id is Some(id) {
+    let model_obj : Map[String, Json] = { "id": Json::string(id) }
+    if provider is Some(p) {
+      model_obj["provider"] = Json::string(p)
+    }
+    msg["model"] = Json::object(model_obj)
+  }
+  Json::object({
+    "type": Json::string("chat/turnStarted"),
+    "turnId": Json::string(turn_id),
+    "startedAt": Json::string(started_at),
+    "message": Json::object(msg),
+  })
+}
+
+///|
+/// 客户端动作构造器：批准或拒绝工具权限请求（`chat/toolCallConfirmed`）。
+pub fn action_chat_tool_call_confirmed(
+  turn_id : String,
+  tool_call_id : String,
+  approved : Bool,
+  confirmed~ : String = "user-action",
+  selected_option_id? : String,
+  reason? : String,
+) -> Json {
+  let obj : Map[String, Json] = {
+    "type": Json::string("chat/toolCallConfirmed"),
+    "turnId": Json::string(turn_id),
+    "toolCallId": Json::string(tool_call_id),
+    "approved": Json::boolean(approved),
+    "confirmed": Json::string(confirmed),
+  }
+  if selected_option_id is Some(opt_id) {
+    obj["selectedOptionId"] = Json::string(opt_id)
+  }
+  if reason is Some(r) {
+    obj["reason"] = Json::string(r)
+  }
+  Json::object(obj)
+}
+
+///|
+/// 客户端动作构造器：更新会话配置项（`session/configChanged`）。
+pub fn action_session_config_changed(config : Json) -> Json {
+  Json::object({
+    "type": Json::string("session/configChanged"),
+    "config": config,
+  })
+}
+
+///|
+/// 客户端动作构造器：更新会话已读标志（`session/isReadChanged`）。
+pub fn action_session_is_read_changed(is_read : Bool) -> Json {
+  Json::object({
+    "type": Json::string("session/isReadChanged"),
+    "isRead": Json::boolean(is_read),
+  })
+}
+
+///|
+/// 客户端动作构造器：更新会话归档标志（`session/isArchivedChanged`）。
+pub fn action_session_is_archived_changed(is_archived : Bool) -> Json {
+  Json::object({
+    "type": Json::string("session/isArchivedChanged"),
+    "isArchived": Json::boolean(is_archived),
+  })
+}
+
+///|
+/// 客户端动作构造器：更新对话已读标志（`chat/isReadChanged`）。
+pub fn action_chat_is_read_changed(is_read : Bool) -> Json {
+  Json::object({
+    "type": Json::string("chat/isReadChanged"),
+    "isRead": Json::boolean(is_read),
+  })
+}
+
+///|
+/// 判断某条 Action 的 `type` 是否允许由客户端通过 `dispatchAction` 发起（对照官方 `types/reducers.ts`）。
+pub fn is_client_dispatchable(action_type : String) -> Bool {
+  match action_type {
+    "root/configChanged"
+    | "session/activeClientSet"
+    | "session/titleChanged"
+    | "session/isReadChanged"
+    | "session/isArchivedChanged"
+    | "session/configChanged"
+    | "chat/turnStarted"
+    | "chat/turnCancelled"
+    | "chat/toolCallConfirmed"
+    | "chat/draftChanged"
+    | "chat/isReadChanged" => true
+    _ => false
+  }
+}

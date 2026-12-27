@@ -204,3 +204,165 @@ test "ChatState and ActionEnvelope serialize to AHP wire JSON" {
     }),
   )
 }
+
+///|
+test "AHP core wire types round-trip through to_json and from_json" {
+  let root = @ahp.RootState::{
+    agents: [
+      @ahp.AgentInfo::{
+        provider: "antigravity",
+        display_name: "Antigravity",
+        description: "ACP bridge",
+        models: [
+          @ahp.SessionModelInfo::{
+            id: "gemini-4-neon",
+            provider: "antigravity",
+            name: "Gemini Neon",
+          },
+        ],
+      },
+    ],
+    active_sessions: 1,
+  }
+  assert_eq(@ahp.RootState::from_json(root.to_json()), root)
+
+  let init_res = @ahp.InitializeResult::{
+    protocol_version: "1.2.0",
+    server_seq: 42L,
+    server_info: @ahp.ServerInfo::{ name: "agy-ahp", version: "0.1.0" },
+    snapshots: [
+      @ahp.Snapshot::{
+        resource: @ahp.root_channel,
+        state: root.to_json(),
+        from_seq: 42L,
+      },
+    ],
+    default_directory: Some("file:///workspace"),
+    path_style: Some("posix"),
+  }
+  assert_eq(@ahp.InitializeResult::from_json(init_res.to_json()), init_res)
+
+  let chat_summary = @ahp.ChatSummary::{
+    resource: "ahp-chat:/c1",
+    title: "Fix bug",
+    status: @ahp.status_idle,
+    modified_at: "2026-12-28T00:00:00.000Z",
+    working_directories: Some(["file:///workspace"]),
+  }
+  let sess_state = @ahp.SessionState::{
+    provider: "antigravity",
+    title: "Fix bug",
+    status: @ahp.status_idle,
+    lifecycle: @ahp.SessionLifecycle::Ready,
+    active_clients: [],
+    chats: [chat_summary],
+    default_chat: "ahp-chat:/c1",
+    working_directories: Some(["file:///workspace"]),
+    config_schema: Json::object({ "type": Json::string("object") }),
+    config_values: Json::object({ "mode": Json::string("plan") }),
+  }
+  assert_eq(@ahp.SessionState::from_json(sess_state.to_json()), sess_state)
+
+  let summary = @ahp.SessionSummary::{
+    resource: "ahp-session:/s1",
+    provider: "antigravity",
+    title: "Fix bug",
+    status: @ahp.status_idle,
+    created_at: "2026-12-28T00:00:00.000Z",
+    modified_at: "2026-12-28T00:01:00.000Z",
+    working_directories: Some(["file:///workspace"]),
+    chats: [chat_summary],
+    default_chat: "ahp-chat:/c1",
+  }
+  assert_eq(@ahp.SessionSummary::from_json(summary.to_json()), summary)
+}
+
+///|
+test "ChatState, ToolCallPart, ActionEnvelope, and Resource types round-trip" {
+  let tc = @ahp.ToolCallPart::{
+    tool_call_id: "tc-1",
+    tool_name: "read_file",
+    display_name: "Read README.md",
+    status: "completed",
+    invocation_message: "Read README.md",
+    tool_input: Some("{\"path\":\"README.md\"}"),
+    confirmed: Some("not-needed"),
+    options: None,
+    success: Some(true),
+    past_tense_message: Some("Read README.md"),
+    content: Some([
+      Json::object({
+        "type": Json::string("text"),
+        "text": Json::string("# agy-ahp"),
+      }),
+    ]),
+    cancellation_reason: None,
+  }
+  let turn = @ahp.CompletedTurn::{
+    id: "t1",
+    started_at: "2026-12-28T00:00:00.000Z",
+    duration: 250L,
+    message: Json::object({ "text": Json::string("hi") }),
+    response_parts: [
+      @ahp.ResponsePart::Reasoning(@ahp.ReasoningPart::{
+        id: "r1",
+        content: "thinking",
+      }),
+      @ahp.ResponsePart::ToolCall(tc),
+      @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+        id: "m1",
+        content: "done",
+      }),
+    ],
+    usage: Some(Json::object({ "inputTokens": Json::number(10.0) })),
+    state: @ahp.TurnState::Complete,
+  }
+  let chat = @ahp.ChatState::{
+    resource: "ahp-chat:/c1",
+    title: "Chat",
+    status: @ahp.status_idle,
+    modified_at: "2026-12-28T00:01:00.000Z",
+    working_directories: None,
+    turns: [turn],
+    active_turn: None,
+  }
+  assert_eq(@ahp.ChatState::from_json(chat.to_json()), chat)
+
+  let env = @ahp.ActionEnvelope::{
+    channel: "ahp-chat:/c1",
+    action: @ahp.action_chat_turn_started(
+      "t2",
+      "2026-12-28T00:02:00.000Z",
+      "hello",
+      model_id="gemini-4-neon",
+      provider="antigravity",
+    ),
+    server_seq: 9L,
+    origin: Some(@ahp.ActionOrigin::{ client_id: "c1", client_seq: 4L }),
+    rejection_reason: None,
+  }
+  assert_eq(@ahp.ActionEnvelope::from_json(env.to_json()), env)
+
+  let meta = @ahp.ResourceMetadata::{
+    uri: "file:///workspace/README.md",
+    resource_type: "file",
+    size: Some(1024L),
+    mtime: Some("2026-12-28T00:00:00.000Z"),
+    ctime: None,
+  }
+  assert_eq(@ahp.ResourceMetadata::from_json(meta.to_json()), meta)
+
+  let entry = @ahp.DirectoryEntry::{ name: "ahp", entry_type: "directory" }
+  assert_eq(@ahp.DirectoryEntry::from_json(entry.to_json()), entry)
+
+  let content = @ahp.ResourceContent::{
+    data: "hello",
+    encoding: "utf-8",
+    content_type: "text/plain",
+  }
+  assert_eq(@ahp.ResourceContent::from_json(content.to_json()), content)
+
+  assert_true(@ahp.is_client_dispatchable("chat/turnStarted"))
+  assert_true(@ahp.is_client_dispatchable("chat/toolCallConfirmed"))
+  assert_false(@ahp.is_client_dispatchable("chat/delta"))
+}
