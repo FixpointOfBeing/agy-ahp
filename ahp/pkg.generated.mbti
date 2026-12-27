@@ -45,6 +45,12 @@ pub fn parse_semver(String) -> SemVer raise InvalidProtocolVersion
 
 pub let protocol_version : String
 
+pub fn reduce_chat(ChatState, @json.Json) -> ChatState
+
+pub fn reduce_root(RootState, @json.Json) -> RootState
+
+pub fn reduce_session(SessionState, @json.Json) -> SessionState
+
 pub let root_channel : String
 
 pub let status_activity_mask : Int32
@@ -97,6 +103,7 @@ pub(all) struct ActiveTurn {
   started_at : String
   message : @json.Json
   response_parts : Array[ResponsePart]
+  usage : @json.Json?
 }
 pub fn ActiveTurn::to_json(Self) -> @json.Json
 
@@ -139,6 +146,7 @@ pub(all) struct CompletedTurn {
   duration : Int64
   message : @json.Json
   response_parts : Array[ResponsePart]
+  usage : @json.Json?
   state : TurnState
 }
 pub fn CompletedTurn::to_json(Self) -> @json.Json
@@ -172,7 +180,7 @@ pub fn ReasoningPart::to_json(Self) -> @json.Json
 pub(all) enum ResponsePart {
   Markdown(MarkdownPart)
   Reasoning(ReasoningPart)
-  ToolCall(@json.Json)
+  ToolCall(ToolCallPart)
   Error(@json.Json)
 }
 pub fn ResponsePart::to_json(Self) -> @json.Json
@@ -249,6 +257,23 @@ pub(all) struct Snapshot {
   from_seq : Int64
 }
 pub fn Snapshot::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ToolCallPart {
+  tool_call_id : String
+  tool_name : String
+  display_name : String
+  status : String
+  invocation_message : String
+  tool_input : String?
+  confirmed : String?
+  options : Array[@json.Json]?
+  success : Bool?
+  past_tense_message : String?
+  content : Array[@json.Json]?
+  cancellation_reason : String?
+}
+pub fn ToolCallPart::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TurnState {

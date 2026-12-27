@@ -163,6 +163,7 @@ test "ChatState and ActionEnvelope serialize to AHP wire JSON" {
       "origin": Json::object({ "kind": Json::string("user") }),
     }),
     response_parts: [@ahp.ResponsePart::Markdown(part)],
+    usage: None,
   }
   let chat = @ahp.ChatState::{
     resource: "ahp-chat:/c1",
