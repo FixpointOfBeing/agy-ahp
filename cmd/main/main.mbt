@@ -5,20 +5,32 @@ priv struct CliOptions {
   ws_path : String
   auth_token : String?
   verbose : Bool
+  mock_mode : Bool
+  acp_cmd : String
+  acp_args : Array[String]
+  acp_auth_method : String?
+  provider : String
+  display_name : String
   show_help : Bool
 }
 
 ///|
 fn print_usage() -> Unit {
-  println("agy-ahp — Agent Host Protocol (AHP 1.2.0) server (M2 Mock Host)")
+  println("agy-ahp — ACP v1 to AHP 1.2.0 bridge for Google Antigravity")
   println("")
   println("Usage: agy-ahp [options]")
-  println("  --host <addr>    Bind address (default: 127.0.0.1)")
-  println("  --port <port>    Listen port (default: 8766)")
-  println("  --path <path>    WebSocket path (default: /ahp)")
-  println("  --token <token>  Optional Bearer / ?token= auth token")
-  println("  --quiet          Disable raw JSON-RPC wire-tap logs")
-  println("  -h, --help       Show this help message")
+  println("  --host <addr>         Bind address (default: 127.0.0.1)")
+  println("  --port <port>         Listen port (default: 8765)")
+  println("  --path <path>         WebSocket path (default: /ahp)")
+  println("  --token <token>       Optional Bearer / ?token= auth token")
+  println("  --acp-cmd <cmd>       ACP v1 executable (default: agy)")
+  println("  --acp-arg <arg>       ACP v1 arg (repeatable; default: acp when --acp-cmd is default)")
+  println("  --auth-method <id>    ACP authenticate methodId (default: first advertised)")
+  println("  --provider <id>       AHP agent provider ID (default: antigravity)")
+  println("  --name <name>         AHP agent display name (default: Antigravity)")
+  println("  --mock                Run built-in streaming Mock Host instead of spawning ACP")
+  println("  --quiet               Disable raw JSON-RPC wire-tap logs")
+  println("  -h, --help            Show this help message")
 }
 
 ///|
@@ -41,12 +53,28 @@ fn parse_port(raw : String) -> Int? {
 }
 
 ///|
+fn require_next_arg(args : Array[String], i : Int, flag : String) -> String {
+  if i + 1 >= args.length() {
+    println("error: \{flag} requires a value")
+    @env.exit(2)
+  }
+  args[i + 1]
+}
+
+///|
 fn parse_cli_args(args : Array[String]) -> CliOptions {
   let mut host = "127.0.0.1"
-  let mut port = 8766
+  let mut port = 8765
   let mut ws_path = "/ahp"
   let mut auth_token : String? = None
   let mut verbose = true
+  let mut mock_mode = false
+  let mut acp_cmd = "agy"
+  let mut custom_cmd = false
+  let acp_args : Array[String] = []
+  let mut acp_auth_method : String? = None
+  let mut provider = "antigravity"
+  let mut display_name = "Antigravity"
   let mut show_help = false
 
   let mut i = 1
@@ -54,42 +82,49 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
     match args[i] {
       "-h" | "--help" => show_help = true
       "--quiet" => verbose = false
+      "--mock" => mock_mode = true
       "--host" => {
-        if i + 1 >= args.length() {
-          println("error: --host requires a value")
-          @env.exit(2)
-        }
-        host = args[i + 1]
+        host = require_next_arg(args, i, "--host")
         i += 1
       }
       "--port" => {
-        if i + 1 >= args.length() {
-          println("error: --port requires a value")
-          @env.exit(2)
-        }
-        match parse_port(args[i + 1]) {
+        let raw = require_next_arg(args, i, "--port")
+        match parse_port(raw) {
           Some(parsed) => port = parsed
           None => {
-            println("error: invalid port '\{args[i + 1]}' (expected 0..65535)")
+            println("error: invalid port '\{raw}' (expected 0..65535)")
             @env.exit(2)
           }
         }
         i += 1
       }
       "--path" => {
-        if i + 1 >= args.length() {
-          println("error: --path requires a value")
-          @env.exit(2)
-        }
-        ws_path = args[i + 1]
+        ws_path = require_next_arg(args, i, "--path")
         i += 1
       }
       "--token" => {
-        if i + 1 >= args.length() {
-          println("error: --token requires a value")
-          @env.exit(2)
-        }
-        auth_token = Some(args[i + 1])
+        auth_token = Some(require_next_arg(args, i, "--token"))
+        i += 1
+      }
+      "--acp-cmd" => {
+        acp_cmd = require_next_arg(args, i, "--acp-cmd")
+        custom_cmd = true
+        i += 1
+      }
+      "--acp-arg" => {
+        acp_args.push(require_next_arg(args, i, "--acp-arg"))
+        i += 1
+      }
+      "--auth-method" => {
+        acp_auth_method = Some(require_next_arg(args, i, "--auth-method"))
+        i += 1
+      }
+      "--provider" => {
+        provider = require_next_arg(args, i, "--provider")
+        i += 1
+      }
+      "--name" => {
+        display_name = require_next_arg(args, i, "--name")
         i += 1
       }
       other => {
@@ -101,7 +136,25 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
     i += 1
   }
 
-  CliOptions::{ host, port, ws_path, auth_token, verbose, show_help }
+  // 未自定义命令且未显式传参时，默认执行 `agy acp`
+  if !custom_cmd && acp_args.length() == 0 {
+    acp_args.push("acp")
+  }
+
+  CliOptions::{
+    host,
+    port,
+    ws_path,
+    auth_token,
+    verbose,
+    mock_mode,
+    acp_cmd,
+    acp_args,
+    acp_auth_method,
+    provider,
+    display_name,
+    show_help,
+  }
 }
 
 ///|
@@ -126,16 +179,26 @@ async fn main {
     return
   }
 
-  let default_directory = default_directory_uri()
-  let host = match default_directory {
-    Some(dir) => @bridge.AhpHost::new_mock(default_directory=dir)
-    None => @bridge.AhpHost::new_mock()
-  }
   let on_log : ((String) -> Unit)? = if opts.verbose {
     Some(log_with_timestamp)
   } else {
     None
   }
+  let default_directory = default_directory_uri()
+  let host = if opts.mock_mode {
+    @bridge.AhpHost::new_mock(default_directory?, on_log?)
+  } else {
+    @bridge.AhpHost::new_acp(
+      command=opts.acp_cmd,
+      args=opts.acp_args,
+      provider=opts.provider,
+      display_name=opts.display_name,
+      auth_method?=opts.acp_auth_method,
+      default_directory?,
+      on_log?,
+    )
+  }
+
   let config = @server.ServerConfig::{
     host: opts.host,
     port: opts.port,
@@ -146,7 +209,12 @@ async fn main {
 
   let srv = @server.AhpServer::bind(config, host)
   let actual_port = srv.port()
-  println("agy-ahp M2 Mock Host listening:")
+  let mode_label = if opts.mock_mode {
+    "Mock Host"
+  } else {
+    "ACP bridge (\{opts.acp_cmd} \{opts.acp_args.join(" ")})"
+  }
+  println("agy-ahp listening [\{mode_label}]:")
   println("  Health check : http://\{opts.host}:\{actual_port}/healthz")
   println("  AHP WebSocket: ws://\{opts.host}:\{actual_port}\{opts.ws_path}")
   println("  VS Code addr : \{opts.host}:\{actual_port}\{opts.ws_path}")

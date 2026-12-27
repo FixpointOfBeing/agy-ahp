@@ -189,9 +189,11 @@ async fn AhpServer::handle_http(
 }
 
 ///|
-/// 启动 HTTP/WebSocket 主监听循环，直到外部取消或关闭。
+/// 启动 HTTP/WebSocket 主监听循环，同时为宿主提供跨连接存活的后台任务组（承载 ACP 子进程）。
 pub async fn AhpServer::run(self : AhpServer) -> Unit {
-  self.http_server.run_forever(async fn(req, _body, conn) {
-    self.handle_http(req, conn)
+  self.host.with_background_group(async fn() {
+    self.http_server.run_forever(async fn(req, _body, conn) {
+      self.handle_http(req, conn)
+    })
   })
 }
