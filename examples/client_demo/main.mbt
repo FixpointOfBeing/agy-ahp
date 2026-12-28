@@ -19,6 +19,7 @@ async fn main {
     port: 0,
   }
   let server = @ahp_ws.AhpServer::bind(config, host)
+  defer server.close()
   let port = server.port()
   let url = "ws://127.0.0.1:\{port}/ahp"
 

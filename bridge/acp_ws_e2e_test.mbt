@@ -7,6 +7,9 @@ fn simulated_acp_python_script() -> String {
   let script =
     #|import json, sys
     #|
+    #|sys.stdin.reconfigure(encoding="utf-8")
+    #|sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    #|
     #|seq = 0
     #|modes = {}
     #|
@@ -112,9 +115,13 @@ fn python_command() -> String {
 ///|
 async test "with_ws_client + AhpServer + new_acp_host bridges spawned simulated ACP v1 subprocess end-to-end" {
   let cwd_uri = @ahp_host.path_to_file_uri(@env.current_dir().unwrap_or("."))
+  // 用 base64 编码脚本再传给 `python -u -c`，彻底规避 Windows CreateProcess 对多行引号参数的转义问题
+  let script_b64 = @ahp_host.encode_base64(
+    @utf8.encode(simulated_acp_python_script()),
+  )
   let host = @bridge.new_acp_host(
     command=python_command(),
-    args=["-u", "-c", simulated_acp_python_script()],
+    args=["-u", "-c", "import base64;exec(base64.b64decode('\{script_b64}'))"],
     provider="sim-acp",
     display_name="Simulated ACP",
     auth_method="mock-oauth",
@@ -132,85 +139,90 @@ async test "with_ws_client + AhpServer + new_acp_host bridges spawned simulated 
     },
     host,
   )
+  defer srv.close()
   let port = srv.port()
   let actions : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
     kind=Unbounded,
   )
 
-  @async.with_task_group(async fn(group) {
-    group.spawn_bg(no_wait=true, async fn() { srv.run() })
+  @async.with_timeout(30_000, async fn() {
+    @async.with_task_group(async fn(group) {
+      group.spawn_bg(no_wait=true, async fn() { srv.run() })
 
-    @ahp_ws.with_ws_client(
-      "ws://127.0.0.1:\{port}/ahp",
-      client_id="ws-acp-e2e",
-      on_action=env => { let _ = actions.try_put(env) },
-      async fn(client) {
-        let _ = client.initialize(protocol_versions=["1.0.0"])
-        client.create_session("sim-acp:/e2e-1", provider="sim-acp")
+      @ahp_ws.with_ws_client(
+        "ws://127.0.0.1:\{port}/ahp",
+        client_id="ws-acp-e2e",
+        on_action=env => { let _ = actions.try_put(env) },
+        async fn(client) {
+          let _ = client.initialize(protocol_versions=["1.0.0"])
+          client.create_session("sim-acp:/e2e-1", provider="sim-acp")
 
-        let resolved = client.resolve_session_config()
-        guard resolved.values is Object(vals) else { abort("expected values") }
-        assert_eq(vals.get("mode"), Some(Json::string("ask")))
+          let resolved = client.resolve_session_config()
+          guard resolved.values is Object(vals) else {
+            abort("expected values")
+          }
+          assert_eq(vals.get("mode"), Some(Json::string("ask")))
 
-        let sess = @ahp.SessionState::from_json(
-          client.subscribe("sim-acp:/e2e-1").state,
-        )
-        let chat_uri = sess.default_chat
-        let mut local_chat = @ahp.ChatState::from_json(
-          client.subscribe(chat_uri).state,
-        )
+          let sess = @ahp.SessionState::from_json(
+            client.subscribe("sim-acp:/e2e-1").state,
+          )
+          let chat_uri = sess.default_chat
+          let mut local_chat = @ahp.ChatState::from_json(
+            client.subscribe(chat_uri).state,
+          )
 
-        let _ = client.dispatch(
-          "sim-acp:/e2e-1",
-          @ahp.action_session_config_changed(
-            Json::object({ "mode": Json::string("plan") }),
-          ),
-        )
-        let _ = client.start_turn(chat_uri, "e2e-t1", "hello real acp")
+          let _ = client.dispatch(
+            "sim-acp:/e2e-1",
+            @ahp.action_session_config_changed(
+              Json::object({ "mode": Json::string("plan") }),
+            ),
+          )
+          let _ = client.start_turn(chat_uri, "e2e-t1", "hello real acp")
 
-        let mut ready_count = 0
-        for ;; {
-          let env = actions.get()
-          if env.channel == chat_uri {
-            local_chat = @ahp.reduce_chat(local_chat, env.action)
-            if env.action is Object(act) &&
-              act.get("type") is Some(String(kind)) {
-              if kind == "chat/toolCallReady" {
-                ready_count += 1
-                let _ = client.confirm_tool_call(
-                  chat_uri,
-                  "e2e-t1",
-                  "tc-e2e",
-                  true,
-                  selected_option_id="allow",
-                )
-              } else if kind == "chat/turnComplete" {
-                break
+          let mut ready_count = 0
+          for ;; {
+            let env = actions.get()
+            if env.channel == chat_uri {
+              local_chat = @ahp.reduce_chat(local_chat, env.action)
+              if env.action is Object(act) &&
+                act.get("type") is Some(String(kind)) {
+                if kind == "chat/toolCallReady" {
+                  ready_count += 1
+                  let _ = client.confirm_tool_call(
+                    chat_uri,
+                    "e2e-t1",
+                    "tc-e2e",
+                    true,
+                    selected_option_id="allow",
+                  )
+                } else if kind == "chat/turnComplete" {
+                  break
+                }
               }
             }
           }
-        }
 
-        assert_eq(ready_count, 1)
-        assert_eq(local_chat.turns.length(), 1)
-        assert_eq(local_chat.turns[0].response_parts.length(), 3)
-        assert_true(local_chat.turns[0].usage is Some(_))
-        assert_eq(
-          local_chat.turns[0].response_parts[2],
-          @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
-            id: "part-2",
-            content: "mode=plan ok=True text=hello real acp",
-          }),
-        )
+          assert_eq(ready_count, 1)
+          assert_eq(local_chat.turns.length(), 1)
+          assert_eq(local_chat.turns[0].response_parts.length(), 3)
+          assert_true(local_chat.turns[0].usage is Some(_))
+          assert_eq(
+            local_chat.turns[0].response_parts[2],
+            @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+              id: "part-2",
+              content: "mode=plan ok=True text=hello real acp",
+            }),
+          )
 
-        let server_chat = @ahp.ChatState::from_json(
-          client.subscribe(chat_uri).state,
-        )
-        assert_eq(local_chat.turns, server_chat.turns)
-        client.dispose_session("sim-acp:/e2e-1")
-      },
-    )
+          let server_chat = @ahp.ChatState::from_json(
+            client.subscribe(chat_uri).state,
+          )
+          assert_eq(local_chat.turns, server_chat.turns)
+          client.dispose_session("sim-acp:/e2e-1")
+        },
+      )
 
-    group.return_immediately(())
+      group.return_immediately(())
+    })
   })
 }

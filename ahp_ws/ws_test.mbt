@@ -20,6 +20,7 @@ async fn with_ephemeral_ws_server(
     on_log,
   }
   let srv = @ahp_ws.AhpServer::bind(config, host)
+  defer srv.close()
   let port = srv.port()
   @async.with_task_group(async fn(group) {
     group.spawn_bg(no_wait=true, async fn() { srv.run() })
@@ -157,13 +158,15 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
         "ws://127.0.0.1:\{port}/ahp",
         headers={ "origin": "https://trusted.local" },
       )
+      defer ws_ok.close()
       let ep = @ahp_ws.endpoint_from_websocket(ws_ok, timeout_ms=Some(2000))
       let client = @ahp_client.AhpClient::from_endpoint(ep)
       @async.with_task_group(async fn(group) {
         group.spawn_bg(no_wait=true, async fn() { client.run() })
         client.ping()
-        ws_ok.send_close()
-        ws_ok.close()
+        ws_ok.send_close() catch {
+          _ => ()
+        }
         group.return_immediately(())
       })
     },

@@ -9,6 +9,7 @@ jobs:
   test:
     name: Check & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +49,7 @@ jobs:
         run: moon check --deny-warn
 
       - name: Run full test suite
-        run: moon test
+        run: moon test -v
 
       - name: Build release bridge binary
         run: moon build --release cmd/main
