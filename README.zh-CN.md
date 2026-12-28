@@ -38,6 +38,7 @@ VS Code Agents Window / AHP Client
 前置环境：
 - [MoonBit 工具链](https://www.moonbitlang.com/download/)（`moon` 0.1.x / MoonBit 1.0）
 - [Google Antigravity CLI](https://antigravity.google/)（`$PATH` 中存在已登录的 `agy`），或任意兼容 ACP v1 的 CLI Agent（`--mock` 模式不需要）
+- `python3` / `python` *（可选，仅运行 `moon test` 中的模拟 ACP 子进程端到端测试时需要；日常运行桥接服务零 Python 依赖）*
 
 运行安装脚本即可自动编译 Native Release 并原子安装至 `~/.local/bin/agy-ahp`：
 
@@ -75,7 +76,13 @@ agy-ahp --mock
 # 对接其他任意 ACP v1 编程 Agent
 agy-ahp --acp-cmd my-acp-agent --acp-arg --stdio --provider my-agent --name "My ACP Agent"
 
-# 关闭原始 JSON-RPC 帧抓包日志
+# 允许只读浏览额外的工作区目录（可重复多次；默认仅允许启动时的当前工作目录）
+agy-ahp --allow-dir ~/Workspace/project-a --allow-dir ~/Workspace/project-b
+
+# 调试协议时显式开启原始 JSON-RPC 帧抓包日志（默认关闭）
+agy-ahp --verbose
+
+# 同时关闭连接生命周期日志
 agy-ahp --quiet
 ```
 
@@ -84,15 +91,25 @@ agy-ahp --quiet
 | `--host <addr>` | `127.0.0.1` | TCP 监听地址 |
 | `--port <port>` | `18765` | TCP 监听端口（传 `0` 自动分配空闲端口） |
 | `--path <path>` | `/ahp` | WebSocket 路径 |
-| `--token <token>` | *（无）* | 可选访问令牌（支持 `Authorization: Bearer <token>` 或 `?token=<token>`） |
+| `--token <token>` | *（无）* | 可选访问令牌（支持 `Authorization: Bearer <token>` 或 `?token=<token>`，常量时间比对） |
+| `--allow-dir <path>` | *（启动时 cwd）* | 允许 `resource*` 接口只读浏览的工作区根目录（可重复；基于 `realpath` 防符号链接逃逸） |
+| `--allow-origin <url>` | *（无）* | 允许连接的浏览器 WebSocket `Origin` 白名单（可重复；VS Code 桌面端不带 `Origin`） |
 | `--acp-cmd <cmd>` | `agy` | 外部 ACP v1 可执行命令 |
 | `--acp-arg <arg>` | `acp` *（仅默认命令时）* | 传递给 ACP 命令的参数（可重复多次） |
 | `--auth-method <id>` | *（首个声明方式）* | 显式指定 ACP `authenticate` 的 `methodId` |
 | `--provider <id>` | `antigravity` | AHP Agent Provider 标识 |
 | `--name <name>` | `Antigravity` | 在 VS Code 中显示的 Agent 名称 |
 | `--mock` | `false` | 使用内置流式 Mock Host，不拉起外部 ACP 进程 |
-| `--quiet` | `false` | 关闭原始 JSON-RPC 帧抓包日志 |
+| `--verbose` | `false` | 开启原始 JSON-RPC 帧抓包日志（默认关闭，避免在终端泄露 Prompt 与工具数据） |
+| `--quiet` | `false` | 同时关闭连接生命周期日志 |
 | `-h`, `--help` | — | 显示帮助信息 |
+
+### 本地安全边界说明
+
+- **默认仅监听回环地址**：默认绑定 `127.0.0.1:18765`；若需跨机或经代理暴露，请务必配置 `--token` 并优先使用 `Authorization: Bearer <token>` 请求头（避免 `?token=` 进入代理访问日志）。
+- **工作区路径收敛**：`resourceResolve` / `resourceList` / `resourceRead` 均先通过 `realpath` 解析真实路径并校验是否位于 `--allow-dir` 允许根目录内（默认仅限启动时的当前工作目录），越界或符号链接逃逸直接返回 `-32009 PermissionDenied`，且客户端无法通过 `createSession.workingDirectories` 扩大读取范围。
+- **跨站 WebSocket 劫持（CSWSH）防护**：凡携带 `Origin` 请求头且不在 `--allow-origin` 白名单中的握手请求均返回 `403 Forbidden`，阻止本机任意浏览器网页私连驱动 Agent；VS Code 桌面端原生客户端不带 `Origin`，开箱直连不受影响。
+- **默认关闭原文抓包**：默认仅输出连接/会话生命周期日志，不会把 Prompt、工具参数或输出打印到终端，需要排查协议报文时再显式传入 `--verbose`。
 
 ### 2. 配置 VS Code
 

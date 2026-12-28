@@ -38,6 +38,7 @@ VS Code Agents Window / AHP Client
 Prerequisites:
 - [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moon` 0.1.x / MoonBit 1.0)
 - [Google Antigravity CLI](https://antigravity.google/) (`agy` on `$PATH`, signed in) — or any ACP v1 CLI agent (not needed for `--mock`)
+- `python3` / `python` *(optional, only required when running the simulated ACP subprocess E2E test in `moon test`; not needed at runtime)*
 
 Build and install to `~/.local/bin/agy-ahp` in one step:
 
@@ -75,7 +76,13 @@ agy-ahp --mock
 # Bridge any other ACP v1 coding agent
 agy-ahp --acp-cmd my-acp-agent --acp-arg --stdio --provider my-agent --name "My ACP Agent"
 
-# Suppress raw JSON-RPC wire-tap logs
+# Allow browsing an additional workspace directory (repeatable; defaults to cwd)
+agy-ahp --allow-dir ~/Workspace/project-a --allow-dir ~/Workspace/project-b
+
+# Enable raw JSON-RPC wire-tap logs for protocol debugging (off by default)
+agy-ahp --verbose
+
+# Disable lifecycle logs as well
 agy-ahp --quiet
 ```
 
@@ -84,15 +91,25 @@ agy-ahp --quiet
 | `--host <addr>` | `127.0.0.1` | TCP bind address |
 | `--port <port>` | `18765` | TCP listen port (`0` selects an ephemeral port) |
 | `--path <path>` | `/ahp` | WebSocket endpoint path |
-| `--token <token>` | *(none)* | Optional auth token (`Authorization: Bearer <token>` or `?token=<token>`) |
+| `--token <token>` | *(none)* | Optional auth token (`Authorization: Bearer <token>` or `?token=<token>`, constant-time check) |
+| `--allow-dir <path>` | *(current working dir)* | Repeatable workspace root allowed for `resource*` APIs (symlink-safe `realpath` check) |
+| `--allow-origin <url>` | *(none)* | Repeatable browser WebSocket `Origin` allowlist (native VS Code Desktop omits `Origin`) |
 | `--acp-cmd <cmd>` | `agy` | ACP v1 agent executable |
 | `--acp-arg <arg>` | `acp` *(when `--acp-cmd` is default)* | Repeatable argument passed to the ACP executable |
 | `--auth-method <id>` | *(first advertised)* | Explicit ACP `authenticate` `methodId` |
 | `--provider <id>` | `antigravity` | AHP agent provider identifier |
 | `--name <name>` | `Antigravity` | AHP agent display name shown in VS Code |
 | `--mock` | `false` | Run built-in streaming Mock Host instead of spawning an ACP subprocess |
-| `--quiet` | `false` | Suppress raw JSON-RPC wire-tap logs |
+| `--verbose` | `false` | Enable raw JSON-RPC wire-tap frame logs (off by default to avoid logging prompts/tool data) |
+| `--quiet` | `false` | Disable lifecycle logs as well |
 | `-h`, `--help` | — | Print usage information |
+
+### Security Model (Local Trust Boundary)
+
+- **Loopback-only by default**: Listens on `127.0.0.1:18765`. If binding to a non-loopback address or sharing the host, always set `--token` and prefer `Authorization: Bearer <token>` over `?token=` (query strings may appear in proxy logs).
+- **Workspace confinement**: `resourceResolve`, `resourceList`, and `resourceRead` resolve symlinks via `realpath` and reject any path outside the configured `--allow-dir` roots (default: the server's startup working directory) with `-32009 PermissionDenied`. Untrusted clients cannot expand allowed roots via `createSession.workingDirectories`.
+- **Cross-Site WebSocket Hijacking (CSWSH) defense**: Any WebSocket handshake carrying an `Origin` header not listed in `--allow-origin` is rejected with `403 Forbidden`, blocking arbitrary browser tabs from driving the local bridge while keeping native VS Code Desktop clients (which omit `Origin`) working out of the box.
+- **No accidental prompt/secret logging**: Raw JSON-RPC frame wire-tapping is disabled by default; pass `--verbose` only when actively debugging wire traffic.
 
 ### 2. Configure VS Code
 
