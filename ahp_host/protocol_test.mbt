@@ -3,7 +3,8 @@
 async fn with_mock_host(
   test_body : async (@rpc.Endpoint) -> Unit,
 ) -> Unit {
-  let host = @ahp_host.AhpHost::new_mock(default_directory="file:///workspace")
+  let cwd_uri = @ahp_host.path_to_file_uri(@env.current_dir().unwrap_or("."))
+  let host = @ahp_host.AhpHost::new_mock(default_directory=cwd_uri)
   let (client_frames, server_frames) = @rpc.memory_frames_pair()
   let client = @rpc.Endpoint::from_memory(client_frames, timeout_ms=Some(2000))
   let server = @rpc.Endpoint::from_memory(server_frames, timeout_ms=Some(2000))
@@ -94,10 +95,10 @@ async test "initialize negotiates 1.2.0 and returns root snapshot with Mock Agen
     guard res is Object(obj) else { abort("expected object initialize result") }
     assert_eq(obj.get("protocolVersion"), Some(Json::string("1.2.0")))
     assert_eq(obj.get("serverSeq"), Some(Json::number(0.0)))
-    assert_eq(
-      obj.get("defaultDirectory"),
-      Some(Json::string("file:///workspace")),
+    let expected_dir = @ahp_host.path_to_file_uri(
+      @env.current_dir().unwrap_or("."),
     )
+    assert_eq(obj.get("defaultDirectory"), Some(Json::string(expected_dir)))
     guard obj.get("snapshots") is Some(Array(snaps)) else {
       abort("expected snapshots array")
     }
@@ -597,6 +598,17 @@ async test "resourceResolve and resourceList inspect local directories and rejec
     }
     assert_true(list_obj.get("entries") is Some(Array(_)))
 
+    // 越出 allowed_roots 的父目录必须被拒绝（PermissionDenied -32009），防止越权遍历/读宿主机敏感文件
+    let parent_escape = expect_failure(
+      client,
+      "resourceList",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("\{cwd_uri}/.."),
+      }),
+    )
+    assert_eq(parent_escape.code, @rpc.permission_denied)
+
     // 不存在的路径返回 NotFound (-32008)
     let missing = expect_failure(
       client,
@@ -698,13 +710,24 @@ async test "resourceRead reads UTF-8 and Base64 files and rejects directories or
     )
     assert_eq(missing.code, @rpc.not_found)
 
+    // 越出 allowed_roots 的路径在 resourceRead 上同样被拒绝（PermissionDenied -32009）
+    let outside_read = expect_failure(
+      client,
+      "resourceRead",
+      params=Json::object({
+        "channel": Json::string("ahp-root://"),
+        "uri": Json::string("\{cwd_uri}/.."),
+      }),
+    )
+    assert_eq(outside_read.code, @rpc.permission_denied)
+
     // 非法 encoding 返回 InvalidParams (-32602)
     let bad_enc = expect_failure(
       client,
       "resourceRead",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "uri": Json::string("file:///home/fixpointofbeing/Workspace/agy-ahp/moon.mod"),
+        "uri": Json::string(mod_uri),
         "encoding": Json::string("latin1"),
       }),
     )

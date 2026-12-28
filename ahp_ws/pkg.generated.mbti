@@ -38,6 +38,8 @@ pub(all) struct ServerConfig {
   port : Int32
   ws_path : String
   auth_token : String?
+  allowed_origins : Array[String]
+  wire_tap : Bool
   on_log : ((String) -> Unit)?
 }
 pub fn ServerConfig::default(on_log? : (String) -> Unit) -> Self

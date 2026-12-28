@@ -126,6 +126,8 @@ async test "with_ws_client + AhpServer + new_acp_host bridges spawned simulated 
       port: 0,
       ws_path: "/ahp",
       auth_token: None,
+      allowed_origins: [],
+      wire_tap: false,
       on_log: None,
     },
     host,

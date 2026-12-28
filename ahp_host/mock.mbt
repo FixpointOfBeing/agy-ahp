@@ -8,6 +8,7 @@ pub fn AhpHost::new_mock(
   display_name~ : String = "Antigravity (Mock)",
   description~ : String = "Google Antigravity ACP bridge (Mock host)",
   default_directory? : String,
+  allowed_roots? : Array[String],
   server_version~ : String = "0.1.0",
   mock_chunk_delay_ms~ : Int = 40,
   on_log? : (String) -> Unit,
@@ -43,6 +44,7 @@ pub fn AhpHost::new_mock(
     description~,
     models~,
     default_directory?,
+    allowed_roots?,
     server_version~,
     on_log?,
   )

@@ -55,6 +55,7 @@ pub struct AhpHost {
   priv server_info : @ahp.ServerInfo
   priv mut root_state : @ahp.RootState
   priv default_directory : String?
+  priv allowed_roots : Array[String]
   priv path_style : String?
   priv hooks : AgentHooks
   priv on_log : ((String) -> Unit)?
@@ -83,20 +84,32 @@ fn default_path_style() -> String {
 
 ///|
 /// 使用完整 `AgentHooks` 创建 `AhpHost`。
+/// `allowed_roots` 限制 `resourceResolve` / `resourceList` / `resourceRead` 允许访问的本地根目录列表；
+/// 未传时默认仅允许 `default_directory`（防止越权读取宿主任意文件）。
 pub fn AhpHost::new(
   agent : @ahp.AgentInfo,
   hooks : AgentHooks,
   default_directory? : String,
+  allowed_roots? : Array[String],
   path_style~ : String = default_path_style(),
   server_name~ : String = "agy-ahp",
   server_version~ : String = "0.1.0",
   on_log? : (String) -> Unit,
 ) -> AhpHost {
+  let roots : Array[String] = match allowed_roots {
+    Some(r) => r.map(p => file_uri_to_path(p))
+    None =>
+      match default_directory {
+        Some(dir) => [file_uri_to_path(dir)]
+        None => []
+      }
+  }
   AhpHost::{
     server_seq: 0L,
     server_info: @ahp.ServerInfo::{ name: server_name, version: server_version },
     root_state: @ahp.RootState::{ agents: [agent], active_sessions: 0 },
     default_directory,
+    allowed_roots: roots,
     path_style: Some(path_style),
     hooks,
     on_log,
@@ -124,6 +137,7 @@ pub fn AhpHost::from_turn_handler(
   description~ : String = "Custom AHP Agent powered by MoonBit",
   models? : Array[@ahp.SessionModelInfo],
   default_directory? : String,
+  allowed_roots? : Array[String],
   server_name~ : String = "agy-ahp",
   server_version~ : String = "0.1.0",
   on_log? : (String) -> Unit,
@@ -151,6 +165,7 @@ pub fn AhpHost::from_turn_handler(
     agent,
     hooks,
     default_directory?,
+    allowed_roots?,
     server_name~,
     server_version~,
     on_log?,

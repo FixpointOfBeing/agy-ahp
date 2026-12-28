@@ -5,6 +5,8 @@
 async fn with_ephemeral_ws_server(
   host : @ahp_host.AhpHost,
   auth_token? : String,
+  allowed_origins~ : Array[String] = [],
+  wire_tap~ : Bool = false,
   on_log? : (String) -> Unit,
   body : async (Int) -> Unit,
 ) -> Unit {
@@ -13,6 +15,8 @@ async fn with_ephemeral_ws_server(
     port: 0,
     ws_path: "/ahp",
     auth_token,
+    allowed_origins,
+    wire_tap,
     on_log,
   }
   let srv = @ahp_ws.AhpServer::bind(config, host)
@@ -123,4 +127,45 @@ async test "with_ws_client authenticates and streams custom AhpHost turn over lo
   )
 
   assert_true(logs.iter().any(l => l.contains("[ws#1] connected")))
+  // 默认关闭 wire_tap，不应把原始 JSON-RPC 帧打入日志
+  assert_false(logs.iter().any(l => l.contains("[ws#1 <-]")))
+}
+
+///|
+async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows whitelisted Origin" {
+  let host = @ahp_host.AhpHost::new_mock(mock_chunk_delay_ms=0)
+  with_ephemeral_ws_server(
+    host,
+    allowed_origins=["https://trusted.local"],
+    async fn(port) {
+      // 未在白名单的网页 Origin 必须被 403 拒绝（防御 CSWSH）
+      let evil_rejected : Bool = try {
+        let ws = @websocket.connect(
+          "ws://127.0.0.1:\{port}/ahp",
+          headers={ "origin": "https://evil.example.com" },
+        )
+        ws.close()
+        false
+      } catch {
+        @websocket.HandshakeRejected(_, resp) => resp.code == 403
+        _ => false
+      }
+      assert_true(evil_rejected)
+
+      // 白名单内的 Origin 正常通过
+      let ws_ok = @websocket.connect(
+        "ws://127.0.0.1:\{port}/ahp",
+        headers={ "origin": "https://trusted.local" },
+      )
+      let ep = @ahp_ws.endpoint_from_websocket(ws_ok, timeout_ms=Some(2000))
+      let client = @ahp_client.AhpClient::from_endpoint(ep)
+      @async.with_task_group(async fn(group) {
+        group.spawn_bg(no_wait=true, async fn() { client.run() })
+        client.ping()
+        ws_ok.send_close()
+        ws_ok.close()
+        group.return_immediately(())
+      })
+    },
+  )
 }

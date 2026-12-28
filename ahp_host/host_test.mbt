@@ -179,4 +179,18 @@ test "percent_decode_path and require_file_uri_path handle spaces and UTF-8 URIs
     @ahp_host.path_to_file_uri("/home/alice/repo"),
     "file:///home/alice/repo",
   )
+  // 目录前缀安全边界：兄弟目录 /home/alice-evil 绝不能匹配 /home/alice
+  assert_true(@ahp_host.is_path_within_root("/home/alice", "/home/alice"))
+  assert_true(
+    @ahp_host.is_path_within_root("/home/alice/sub/a.txt", "/home/alice"),
+  )
+  assert_false(
+    @ahp_host.is_path_within_root("/home/alice-evil/key", "/home/alice"),
+  )
+  assert_true(
+    @ahp_host.is_path_within_root("C:\\Users\\Alice\\a.txt", "C:/Users/Alice"),
+  )
+  assert_false(
+    @ahp_host.is_path_within_root("C:/Users/Alice2/a.txt", "C:/Users/Alice"),
+  )
 }

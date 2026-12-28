@@ -166,8 +166,67 @@ async fn fill_stat_timestamps(
 }
 
 ///|
+/// 规范化路径用于边界比较：统一斜杠方向并去掉末尾多余斜杠（保留根目录 `"/"`）。
+fn normalize_boundary_path(path : String) -> String {
+  let mut norm = path.replace_all(old="\\", new="/")
+  while norm.length() > 1 && norm.has_suffix("/") {
+    norm = norm[:norm.length() - 1].to_owned()
+  }
+  norm
+}
+
+///|
+/// 判断规范化后的目标路径是否位于指定根目录之内（防止 `/home/a-evil` 伪匹配 `/home/a`）。
+pub fn is_path_within_root(
+  canonical_path : String,
+  canonical_root : String,
+) -> Bool {
+  let p = normalize_boundary_path(canonical_path)
+  let r = normalize_boundary_path(canonical_root)
+  if r.length() == 0 {
+    return false
+  }
+  if r == "/" {
+    return p.has_prefix("/")
+  }
+  p == r || p.has_prefix("\{r}/")
+}
+
+///|
+/// 解析符号链接并校验目标路径必须位于 `self.allowed_roots` 之内；
+/// 路径不存在返回 `-32008 NotFound`，越界或符号链接逃逸返回 `-32009 PermissionDenied`。
+async fn AhpHost::require_allowed_realpath(
+  self : AhpHost,
+  path : String,
+  uri : String,
+) -> String {
+  let canonical = @fs.realpath(path) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      @rpc.not_found_error(uri)
+    }
+  }
+  for raw_root in self.allowed_roots {
+    let canonical_root = @fs.realpath(raw_root) catch {
+      err => {
+        if @async.is_being_cancelled() {
+          raise err
+        }
+        raw_root
+      }
+    }
+    if is_path_within_root(canonical, canonical_root) {
+      return canonical
+    }
+  }
+  @rpc.permission_denied_error("path is outside allowed workspace roots: \{uri}")
+}
+
+///|
 async fn AhpHost::handle_resource_resolve(
-  _self : AhpHost,
+  self : AhpHost,
   params : Json?,
 ) -> Json {
   let obj = require_object(params, "resourceResolve")
@@ -175,6 +234,7 @@ async fn AhpHost::handle_resource_resolve(
   let uri = require_string(obj, "uri")
   let path = require_file_uri_path(uri)
   let follow_symlinks = !(obj.get("followSymlinks") is Some(False))
+  let canonical = self.require_allowed_realpath(path, uri)
 
   let kind : @fs.FileKind = @fs.kind(path, follow_symlink=follow_symlinks) catch {
     err => {
@@ -184,21 +244,10 @@ async fn AhpHost::handle_resource_resolve(
       @rpc.not_found_error(uri)
     }
   }
-  let canonical = if follow_symlinks {
-    @fs.realpath(path) catch {
-      err => {
-        if @async.is_being_cancelled() {
-          raise err
-        }
-        path
-      }
-    }
-  } else {
-    path
-  }
+  let reported_path = if follow_symlinks { canonical } else { path }
 
   let res : Map[String, Json] = {
-    "uri": Json::string(path_to_file_uri(canonical)),
+    "uri": Json::string(path_to_file_uri(reported_path)),
     "type": Json::string(file_kind_to_resource_type(kind)),
   }
   if !(kind is Directory) {
@@ -218,15 +267,16 @@ async fn AhpHost::handle_resource_resolve(
 
 ///|
 async fn AhpHost::handle_resource_list(
-  _self : AhpHost,
+  self : AhpHost,
   params : Json?,
 ) -> Json {
   let obj = require_object(params, "resourceList")
   require_root_channel(obj)
   let uri = require_string(obj, "uri")
   let path = require_file_uri_path(uri)
+  let canonical = self.require_allowed_realpath(path, uri)
 
-  let kind : @fs.FileKind = @fs.kind(path, follow_symlink=true) catch {
+  let kind : @fs.FileKind = @fs.kind(canonical, follow_symlink=true) catch {
     err => {
       if @async.is_being_cancelled() {
         raise err
@@ -238,7 +288,7 @@ async fn AhpHost::handle_resource_list(
     @rpc.not_found_error(uri)
   }
 
-  let dir = @fs.opendir(path) catch {
+  let dir = @fs.opendir(canonical) catch {
     err => {
       if @async.is_being_cancelled() {
         raise err
@@ -360,7 +410,7 @@ fn decode_resource_bytes(
 
 ///|
 async fn AhpHost::handle_resource_read(
-  _self : AhpHost,
+  self : AhpHost,
   params : Json?,
 ) -> Json {
   let obj = require_object(params, "resourceRead")
@@ -374,8 +424,9 @@ async fn AhpHost::handle_resource_read(
       @rpc.invalid_params_error("encoding must be 'utf-8' or 'base64'")
   }
   let path = require_file_uri_path(uri)
+  let canonical = self.require_allowed_realpath(path, uri)
 
-  let kind : @fs.FileKind = @fs.kind(path, follow_symlink=true) catch {
+  let kind : @fs.FileKind = @fs.kind(canonical, follow_symlink=true) catch {
     err => {
       if @async.is_being_cancelled() {
         raise err
@@ -387,14 +438,6 @@ async fn AhpHost::handle_resource_read(
     @rpc.not_found_error(uri)
   }
 
-  let canonical = @fs.realpath(path) catch {
-    err => {
-      if @async.is_being_cancelled() {
-        raise err
-      }
-      path
-    }
-  }
   let size = @fs.file_size(canonical) catch {
     err => {
       if @async.is_being_cancelled() {

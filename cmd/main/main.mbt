@@ -4,7 +4,10 @@ priv struct CliOptions {
   port : Int
   ws_path : String
   auth_token : String?
+  allowed_origins : Array[String]
+  allowed_dirs : Array[String]
   verbose : Bool
+  quiet : Bool
   mock_mode : Bool
   acp_cmd : String
   acp_args : Array[String]
@@ -23,13 +26,16 @@ fn print_usage() -> Unit {
   println("  --port <port>         Listen port (default: 18765)")
   println("  --path <path>         WebSocket path (default: /ahp)")
   println("  --token <token>       Optional Bearer / ?token= auth token")
+  println("  --allow-dir <path>    Allowed workspace root for resource* APIs (repeatable; default: cwd)")
+  println("  --allow-origin <url>  Allowed browser WebSocket Origin (repeatable; default: none)")
   println("  --acp-cmd <cmd>       ACP v1 executable (default: agy)")
   println("  --acp-arg <arg>       ACP v1 arg (repeatable; default: acp when --acp-cmd is default)")
   println("  --auth-method <id>    ACP authenticate methodId (default: first advertised)")
   println("  --provider <id>       AHP agent provider ID (default: antigravity)")
   println("  --name <name>         AHP agent display name (default: Antigravity)")
   println("  --mock                Run built-in streaming Mock Host instead of spawning ACP")
-  println("  --quiet               Disable raw JSON-RPC wire-tap logs")
+  println("  --verbose             Enable raw JSON-RPC wire-tap logs (off by default)")
+  println("  --quiet               Disable lifecycle logs as well")
   println("  -h, --help            Show this help message")
 }
 
@@ -67,7 +73,10 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
   let mut port = @ahp_ws.default_port
   let mut ws_path = @ahp_ws.default_ws_path
   let mut auth_token : String? = None
-  let mut verbose = true
+  let allowed_origins : Array[String] = []
+  let allowed_dirs : Array[String] = []
+  let mut verbose = false
+  let mut quiet = false
   let mut mock_mode = false
   let mut acp_cmd = "agy"
   let mut custom_cmd = false
@@ -81,7 +90,11 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
   while i < args.length() {
     match args[i] {
       "-h" | "--help" => show_help = true
-      "--quiet" => verbose = false
+      "--verbose" => verbose = true
+      "--quiet" => {
+        quiet = true
+        verbose = false
+      }
       "--mock" => mock_mode = true
       "--host" => {
         host = require_next_arg(args, i, "--host")
@@ -104,6 +117,14 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
       }
       "--token" => {
         auth_token = Some(require_next_arg(args, i, "--token"))
+        i += 1
+      }
+      "--allow-dir" => {
+        allowed_dirs.push(require_next_arg(args, i, "--allow-dir"))
+        i += 1
+      }
+      "--allow-origin" => {
+        allowed_origins.push(require_next_arg(args, i, "--allow-origin"))
         i += 1
       }
       "--acp-cmd" => {
@@ -146,7 +167,10 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
     port,
     ws_path,
     auth_token,
+    allowed_origins,
+    allowed_dirs,
     verbose,
+    quiet,
     mock_mode,
     acp_cmd,
     acp_args,
@@ -179,14 +203,27 @@ async fn main {
     return
   }
 
-  let on_log : ((String) -> Unit)? = if opts.verbose {
+  let on_log : ((String) -> Unit)? = if opts.quiet {
+    None
+  } else {
     Some(log_with_timestamp)
+  }
+  let default_directory = default_directory_uri()
+  let allowed_roots : Array[String]? = if opts.allowed_dirs.length() > 0 {
+    let roots : Array[String] = opts.allowed_dirs.copy()
+    if default_directory is Some(dir) {
+      roots.push(dir)
+    }
+    Some(roots)
   } else {
     None
   }
-  let default_directory = default_directory_uri()
   let host = if opts.mock_mode {
-    @ahp_host.AhpHost::new_mock(default_directory?, on_log?)
+    @ahp_host.AhpHost::new_mock(
+      default_directory?,
+      allowed_roots?,
+      on_log?,
+    )
   } else {
     @bridge.new_acp_host(
       command=opts.acp_cmd,
@@ -195,6 +232,7 @@ async fn main {
       display_name=opts.display_name,
       auth_method?=opts.acp_auth_method,
       default_directory?,
+      allowed_roots?,
       on_log?,
     )
   }
@@ -204,6 +242,8 @@ async fn main {
     port: opts.port,
     ws_path: opts.ws_path,
     auth_token: opts.auth_token,
+    allowed_origins: opts.allowed_origins,
+    wire_tap: opts.verbose,
     on_log,
   }
 
@@ -219,7 +259,9 @@ async fn main {
   println("  AHP WebSocket: ws://\{opts.host}:\{actual_port}\{opts.ws_path}")
   println("  VS Code addr : \{opts.host}:\{actual_port}\{opts.ws_path}")
   if opts.verbose {
-    println("  Wire-tap log : enabled (use --quiet to hide raw JSON-RPC frames)")
+    println("  Wire-tap log : enabled (raw JSON-RPC frames printed to stdout)")
+  } else {
+    println("  Wire-tap log : off (pass --verbose to inspect raw JSON-RPC frames)")
   }
   srv.run()
 }

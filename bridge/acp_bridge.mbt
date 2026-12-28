@@ -231,6 +231,7 @@ pub fn new_acp_host(
   description~ : String = "Google Antigravity via ACP v1",
   auth_method? : String,
   default_directory? : String,
+  allowed_roots? : Array[String],
   server_version~ : String = "0.1.0",
   on_log? : (String) -> Unit,
 ) -> @ahp_host.AhpHost {
@@ -284,6 +285,7 @@ pub fn new_acp_host(
     initial_agent,
     hooks,
     default_directory?,
+    allowed_roots?,
     server_version~,
     on_log?,
   )

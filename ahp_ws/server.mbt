@@ -9,22 +9,28 @@ pub let default_ws_path : String = "/ahp"
 
 ///|
 /// AHP HTTP/WebSocket 监听配置。
+/// - `allowed_origins`：允许发起浏览器 WebSocket 握手的 `Origin` 白名单；默认空数组（拒绝任意网页 CSWSH，仅放行无 `Origin` 头的桌面/原生客户端）。
+/// - `wire_tap`：是否将原始 JSON-RPC 收发帧打印到 `on_log`（默认关闭，防止敏感 prompt/工具输出写入终端日志）。
 pub(all) struct ServerConfig {
   host : String
   port : Int
   ws_path : String
   auth_token : String?
+  allowed_origins : Array[String]
+  wire_tap : Bool
   on_log : ((String) -> Unit)?
 }
 
 ///|
-/// 返回默认监听配置（`127.0.0.1:18765`，路径 `/ahp`，无鉴权）。
+/// 返回默认监听配置（`127.0.0.1:18765`，路径 `/ahp`，拒绝未列白名单的浏览器 Origin，默认关闭 wire-tap）。
 pub fn ServerConfig::default(on_log? : (String) -> Unit) -> ServerConfig {
   ServerConfig::{
     host: "127.0.0.1",
     port: default_port,
     ws_path: default_ws_path,
     auth_token: None,
+    allowed_origins: [],
+    wire_tap: false,
     on_log,
   }
 }
@@ -52,6 +58,39 @@ fn extract_query_param(query : String, key : String) -> String? {
 }
 
 ///|
+///|
+/// 常量时间字节串比较（避免基于逐字符短路返回产生时序侧信道）。
+fn constant_time_eq(a : String, b : String) -> Bool {
+  let ba = @utf8.encode(a)
+  let bb = @utf8.encode(b)
+  let len_a = ba.length()
+  let len_b = bb.length()
+  let max_len = if len_a > len_b { len_a } else { len_b }
+  let mut diff : Int = len_a ^ len_b
+  for i = 0; i < max_len; i = i + 1 {
+    let x = if i < len_a { ba[i].to_int() } else { 0 }
+    let y = if i < len_b { bb[i].to_int() } else { 0 }
+    diff = diff | (x ^ y)
+  }
+  diff == 0
+}
+
+///|
+/// 校验浏览器 `Origin` 头以防御跨站 WebSocket 劫持（CSWSH）：
+/// - 未携带 `Origin`（如 VS Code 桌面端、CLI 与原生 SDK 客户端）默认放行；
+/// - 浏览器网页发起的握手必带 `Origin`，仅当精确命中 `allowed_origins` 时放行。
+fn is_origin_allowed(
+  req : @http.Request,
+  allowed_origins : Array[String],
+) -> Bool {
+  let origin_key = @http.CaseInsensitiveString("origin")
+  match req.headers.get(origin_key) {
+    None => true
+    Some(origin) => allowed_origins.contains(origin)
+  }
+}
+
+///|
 fn is_authorized(
   req : @http.Request,
   query : String?,
@@ -67,7 +106,10 @@ fn is_authorized(
         None => None
       }
   }
-  provided == Some(expected)
+  match provided {
+    Some(actual) => constant_time_eq(actual, expected)
+    None => false
+  }
 }
 
 ///|
@@ -146,6 +188,10 @@ async fn AhpServer::handle_ws_upgrade(
   query : String?,
   conn : @http.ServerConnection,
 ) -> Unit {
+  if !is_origin_allowed(req, self.config.allowed_origins) {
+    send_text_response(conn, 403, "Forbidden", "forbidden origin\n")
+    return
+  }
   if !is_authorized(req, query, self.config.auth_token) {
     send_text_response(conn, 401, "Unauthorized", "unauthorized\n")
     return
@@ -158,11 +204,17 @@ async fn AhpServer::handle_ws_upgrade(
   self.log("[ws#\{conn_id}] connected")
   defer self.log("[ws#\{conn_id}] disconnected")
 
-  let endpoint = endpoint_from_websocket(
-    ws,
-    on_recv=frame => self.log("[ws#\{conn_id} <-] \{frame}"),
-    on_send=frame => self.log("[ws#\{conn_id} ->] \{frame}"),
-  )
+  let on_recv : ((String) -> Unit)? = if self.config.wire_tap {
+    Some(frame => self.log("[ws#\{conn_id} <-] \{frame}"))
+  } else {
+    None
+  }
+  let on_send : ((String) -> Unit)? = if self.config.wire_tap {
+    Some(frame => self.log("[ws#\{conn_id} ->] \{frame}"))
+  } else {
+    None
+  }
+  let endpoint = endpoint_from_websocket(ws, on_recv?, on_send?)
   self.host.serve_connection(endpoint)
 }
 

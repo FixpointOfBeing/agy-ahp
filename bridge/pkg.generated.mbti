@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn new_acp_host(command? : String, args? : Array[String], provider? : String, display_name? : String, description? : String, auth_method? : String, default_directory? : String, server_version? : String, on_log? : (String) -> Unit) -> @ahp_host.AhpHost
+pub fn new_acp_host(command? : String, args? : Array[String], provider? : String, display_name? : String, description? : String, auth_method? : String, default_directory? : String, allowed_roots? : Array[String], server_version? : String, on_log? : (String) -> Unit) -> @ahp_host.AhpHost
 
 // Errors
 
