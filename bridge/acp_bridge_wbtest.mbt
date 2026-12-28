@@ -634,3 +634,75 @@ async test "ACP bridge exposes non-model configOptions and forwards session/conf
     },
   )
 }
+
+///|
+async test "ACP config_option_update syncs models, schema, and session/configChanged to clients" {
+  with_wb_harness(
+    (_meth, _params, _acp_server) => Json::object({}),
+    async fn(h) {
+      let acp_sess = new_wb_acp_session(h.acp_client, "acp-dyn-cfg")
+      let _chat_uri = h.setup_bound_chat("ahp-session:/wb-dyn", acp_sess)
+
+      // 模拟 Agent 在运行期间推送 config_option_update（模型与思考等级变更）
+      h.bridge.route_acp_update(@acp.SessionNotification::{
+        session_id: "acp-dyn-cfg",
+        update: @acp.SessionUpdate::ConfigOptionUpdate([
+          @acp.ConfigOption::{
+            id: "model",
+            name: "Model",
+            category: Some("model"),
+            kind: "select",
+            current_value: "gemini-pro-next",
+            options: [
+              @acp.ConfigOptionValue::{
+                value: "gemini-pro-next",
+                name: "Gemini Pro Next",
+                description: None,
+              },
+            ],
+          },
+          @acp.ConfigOption::{
+            id: "thought_level",
+            name: "Thinking",
+            category: Some("thought_level"),
+            kind: "select",
+            current_value: "high",
+            options: [
+              @acp.ConfigOptionValue::{
+                value: "low",
+                name: "Low",
+                description: None,
+              },
+              @acp.ConfigOptionValue::{
+                value: "high",
+                name: "High",
+                description: None,
+              },
+            ],
+          },
+        ]),
+      })
+
+      let mut saw_cfg_changed = false
+      for ;; {
+        let env = h.actions.get()
+        if env.channel == "ahp-session:/wb-dyn" &&
+          action_kind(env) is Some(("session/configChanged", obj)) &&
+          obj.get("config") is Some(Object(cfg)) {
+          assert_eq(cfg.get("thought_level"), Some(Json::string("high")))
+          saw_cfg_changed = true
+          break
+        }
+      }
+      assert_true(saw_cfg_changed)
+      assert_eq(acp_sess.current_model_id, Some("gemini-pro-next"))
+      assert_true(acp_sess.config_option_ids.contains("thought_level"))
+
+      let resolved = h.ahp_client.resolve_session_config()
+      guard resolved.values is Object(vals) else {
+        abort("expected resolved config values")
+      }
+      assert_eq(vals.get("thought_level"), Some(Json::string("high")))
+    },
+  )
+}

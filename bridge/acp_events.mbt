@@ -24,6 +24,10 @@ async fn AcpBridge::route_acp_update(
     )
     return
   }
+  if note.update is @acp.SessionUpdate::ConfigOptionUpdate(opts) {
+    self.sync_config_options_update(host, acp_sess, chat_uri, opts)
+    return
+  }
 
   guard host.active_turn_context(chat_uri) is Some(ctx) else { return }
 
@@ -57,6 +61,8 @@ async fn AcpBridge::route_acp_update(
           title,
           output_text?=format_tool_json(ev.raw_output),
         )
+        acp_sess.tool_titles.remove(ev.tool_call_id)
+        acp_sess.tool_inputs.remove(ev.tool_call_id)
       }
     }
     ToolCallUpdate(ev) => {
@@ -85,6 +91,8 @@ async fn AcpBridge::route_acp_update(
           title,
           output_text?=format_tool_json(ev.raw_output),
         )
+        acp_sess.tool_titles.remove(ev.tool_call_id)
+        acp_sess.tool_inputs.remove(ev.tool_call_id)
       }
     }
     UsageUpdate(u) =>

@@ -157,6 +157,71 @@ fn AcpBridge::sync_config(
 }
 
 ///|
+/// 处理 ACP 运行期主动推送的 `config_option_update`：同步模型列表、配置 Schema 及当前会话配置值到客户端。
+async fn AcpBridge::sync_config_options_update(
+  self : AcpBridge,
+  host : @ahp_host.AhpHost,
+  acp_sess : AcpChatSession,
+  chat_uri : String,
+  opts : Array[@acp.ConfigOption],
+) -> Unit {
+  let discovered_models : Array[@ahp.SessionModelInfo] = []
+  let props : Map[String, Json] = Map([])
+  let defaults : Map[String, Json] = Map([])
+  let changed_values : Map[String, Json] = Map([])
+
+  for opt in opts {
+    if opt.category == Some("model") || opt.id == "model" {
+      acp_sess.model_config_id = Some(opt.id)
+      if opt.current_value.length() > 0 {
+        acp_sess.current_model_id = Some(opt.current_value)
+      }
+      for choice in opt.options {
+        discovered_models.push(@ahp.SessionModelInfo::{
+          id: choice.value,
+          provider: self.provider,
+          name: choice.name,
+        })
+      }
+      continue
+    }
+
+    if opt.current_value.length() > 0 {
+      changed_values[opt.id] = Json::string(opt.current_value)
+      defaults[opt.id] = Json::string(opt.current_value)
+    }
+    if opt.options.length() > 0 {
+      let choices : Array[EnumChoice] = opt.options.map(c => EnumChoice::{
+        value: c.value,
+        label: c.name,
+        description: c.description,
+      })
+      let def_val : String? = if opt.current_value.length() > 0 {
+        Some(opt.current_value)
+      } else {
+        None
+      }
+      props[opt.id] = build_enum_property(opt.name, def_val, choices)
+      acp_sess.config_option_ids.insert(opt.id)
+    }
+  }
+
+  if discovered_models.length() > 0 {
+    host.update_agent_models(self.provider, discovered_models)
+  }
+  if props.length() > 0 {
+    let schema = Json::object({
+      "type": Json::string("object"),
+      "properties": Json::object(props),
+    })
+    host.set_session_config_schema(schema, defaults)
+  }
+  if changed_values.length() > 0 {
+    host.notify_session_config_changed(chat_uri, Json::object(changed_values))
+  }
+}
+
+///|
 async fn AcpBridge::apply_config_updates(
   self : AcpBridge,
   host : @ahp_host.AhpHost,

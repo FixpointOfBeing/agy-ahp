@@ -83,7 +83,7 @@ pub async fn TurnContext::emit_usage(Self, input_tokens? : Int64, output_tokens?
 pub async fn TurnContext::fail(Self, String, String) -> Unit
 pub fn TurnContext::is_active(Self) -> Bool
 pub async fn TurnContext::mark_tool_running(Self, String, String, String, tool_input? : String) -> Unit
-pub async fn TurnContext::request_tool_approval(Self, String, String, String, Array[PermissionChoice], tool_input? : String) -> ApprovalOutcome
+pub async fn TurnContext::request_tool_approval(Self, String, String, String, Array[PermissionChoice], tool_input? : String, timeout_ms? : Int32) -> ApprovalOutcome
 pub fn TurnContext::session_channel(Self) -> String
 pub async fn TurnContext::set_title(Self, String) -> Unit
 pub async fn TurnContext::start_tool(Self, String, String, String) -> Unit

@@ -82,21 +82,36 @@ async test "Custom MoonBit Agent built with AhpHost::from_turn_handler pairs cle
     let _ = client.start_turn(chat_uri, "t-1", "ship SDK")
 
     let mut ready_seen = 0
+    let mut saw_unknown_rejection = false
     for ;; {
       let env = actions.get()
       if env.channel == chat_uri {
+        if env.rejection_reason is Some(reason) &&
+          reason.contains("unknown selectedOptionId") {
+          saw_unknown_rejection = true
+          // 非法选项被拒后，pending 审批仍保持有效，再次发送合法选项即可通过
+          let _ = client.confirm_tool_call(
+            chat_uri,
+            "t-1",
+            "tc-custom-1",
+            true,
+            selected_option_id="allow",
+          )
+          continue
+        }
         chat_state = @ahp.reduce_chat(chat_state, env.action)
         if env.action is Object(act) &&
           act.get("type") is Some(String(kind)) {
           if kind == "chat/toolCallReady" {
             ready_seen += 1
             assert_eq(chat_state.status, @ahp.status_input_needed)
+            // 先故意发一个不在 pending.choices 里的 selectedOptionId，验证服务端拒绝
             let _ = client.confirm_tool_call(
               chat_uri,
               "t-1",
               "tc-custom-1",
               true,
-              selected_option_id="allow",
+              selected_option_id="invalid-option-id",
             )
           } else if kind == "chat/turnComplete" {
             break
@@ -105,6 +120,7 @@ async test "Custom MoonBit Agent built with AhpHost::from_turn_handler pairs cle
       }
     }
 
+    assert_true(saw_unknown_rejection)
     assert_eq(ready_seen, 1)
     assert_eq(chat_state.status, @ahp.status_idle)
     assert_eq(chat_state.turns.length(), 1)
@@ -117,6 +133,73 @@ async test "Custom MoonBit Agent built with AhpHost::from_turn_handler pairs cle
       }),
     )
 
+    c_frames.close()
+    s_frames.close()
+    group.return_immediately(())
+  })
+}
+
+///|
+async test "request_tool_approval times out cleanly to Cancelled when client does not respond" {
+  let outcomes : Array[@ahp_host.ApprovalOutcome] = []
+  let host = @ahp_host.AhpHost::from_turn_handler(
+    provider="timeout-agent",
+    display_name="Timeout Agent",
+    async fn(ctx, _req) {
+      let outcome = ctx.request_tool_approval(
+        "tc-timeout",
+        "run_shell",
+        "sleep 10",
+        [
+          @ahp_host.PermissionChoice::{
+            id: "allow",
+            label: "Allow",
+            is_approve: true,
+          },
+        ],
+        timeout_ms=50,
+      )
+      outcomes.push(outcome)
+      ctx.cancel()
+    },
+  )
+
+  let (c_frames, s_frames) = @rpc.memory_frames_pair()
+  let client = @ahp_client.AhpClient::from_endpoint(
+    @rpc.Endpoint::from_memory(c_frames, timeout_ms=Some(2000)),
+    client_id="timeout-client",
+  )
+  let server_ep = @rpc.Endpoint::from_memory(s_frames, timeout_ms=Some(2000))
+  let actions : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
+    kind=Unbounded,
+  )
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(server_ep) })
+    group.spawn_bg(no_wait=true, async fn() {
+      client.run(on_action=env => { let _ = actions.try_put(env) })
+    })
+
+    let _ = client.initialize()
+    client.create_session("timeout-agent:/s1", provider="timeout-agent")
+    let sess = @ahp.SessionState::from_json(
+      client.subscribe("timeout-agent:/s1").state,
+    )
+    let chat_uri = sess.default_chat
+    let _ = client.subscribe(chat_uri)
+    let _ = client.start_turn(chat_uri, "t-timeout", "trigger approval")
+
+    // 客户端故意不回复 confirm_tool_call，验证 50ms 后自动超时取消
+    for ;; {
+      let env = actions.get()
+      if env.channel == chat_uri &&
+        env.action is Object(act) &&
+        act.get("type") == Some(Json::string("chat/turnCancelled")) {
+        break
+      }
+    }
+
+    assert_eq(outcomes, [@ahp_host.ApprovalOutcome::Cancelled])
     c_frames.close()
     s_frames.close()
     group.return_immediately(())

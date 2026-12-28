@@ -215,7 +215,15 @@ async fn AhpServer::handle_ws_upgrade(
     None
   }
   let endpoint = endpoint_from_websocket(ws, on_recv?, on_send?)
-  self.host.serve_connection(endpoint)
+  // 隔离单个 WebSocket 连接的传输异常，避免异常冒泡打断 http_server.run_forever 监听循环
+  self.host.serve_connection(endpoint) catch {
+    err =>
+      if @async.is_being_cancelled() {
+        raise err
+      } else {
+        self.log("[ws#\{conn_id}] error: \{err}")
+      }
+  }
 }
 
 ///|

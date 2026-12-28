@@ -42,11 +42,13 @@ pub async fn with_ws_client(
     on_send?,
     timeout_ms~,
   )
+  // defer ws.close() 必须位于 with_task_group 外层：
+  // 确保后台 client.run() 读循环先被取消退出，再关闭底层 socket，避免 EBADF 竞态。
+  defer ws.close()
   @async.with_task_group(async fn(group) {
     group.spawn_bg(no_wait=true, async fn() {
       client.run(on_action?, on_notification?)
     })
-    defer ws.close()
     body(client)
     ws.send_close() catch {
       _ => ()

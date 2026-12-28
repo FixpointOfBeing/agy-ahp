@@ -385,9 +385,17 @@ async fn AhpHost::broadcast(
       targets.push(client.endpoint)
     }
   }
+  // 为单个订阅者的 notify 设置 2s 超时，防止单个卡死的慢连接拖垮全局广播与流式输出
   for ep in targets {
-    ep.notify(meth, params~) catch {
-      err => if @async.is_being_cancelled() { raise err }
+    let _ = @async.with_timeout_opt(2000, async fn() {
+      ep.notify(meth, params~)
+    }) catch {
+      err => {
+        if @async.is_being_cancelled() {
+          raise err
+        }
+        None
+      }
     }
   }
 }

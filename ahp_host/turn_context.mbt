@@ -240,6 +240,8 @@ pub async fn TurnContext::mark_tool_running(
 
 ///|
 /// 向客户端弹出工具权限审批卡片并挂起等待用户决定（自动将 Chat 状态切为 `InputNeeded`）。
+///
+/// 默认 10 分钟（`timeout_ms = 600_000`）超时自动按 `Cancelled` 退出，避免客户端静默断连导致 Turn 永久卡死。
 pub async fn TurnContext::request_tool_approval(
   self : TurnContext,
   tool_call_id : String,
@@ -247,11 +249,18 @@ pub async fn TurnContext::request_tool_approval(
   title : String,
   choices : Array[PermissionChoice],
   tool_input? : String,
+  timeout_ms~ : Int = 600_000,
 ) -> ApprovalOutcome {
   if !self.is_active() {
     return ApprovalOutcome::Cancelled
   }
   self.start_tool(tool_call_id, tool_name, title)
+
+  // 必须在广播 chat/toolCallReady 之前登记 pending_approvals，
+  // 否则极快响应的客户端可能在广播挂起点内发回 confirm，误触发 "not pending" 竞态。
+  let reply : @aqueue.Queue[ApprovalOutcome] = @aqueue.Queue(kind=Unbounded)
+  self.pending_approvals[tool_call_id] = PendingApproval::{ choices, reply }
+  defer self.pending_approvals.remove(tool_call_id)
 
   let options_json : Array[Json] = choices.map(c => {
     let kind = if c.is_approve { "approve" } else { "deny" }
@@ -275,9 +284,10 @@ pub async fn TurnContext::request_tool_approval(
     self.host.sync_chat_summary(chat)
   }
 
-  let reply : @aqueue.Queue[ApprovalOutcome] = @aqueue.Queue(kind=Unbounded)
-  self.pending_approvals[tool_call_id] = PendingApproval::{ choices, reply }
-  reply.get()
+  match @async.with_timeout_opt(timeout_ms, async fn() { reply.get() }) {
+    Some(outcome) => outcome
+    None => ApprovalOutcome::Cancelled
+  }
 }
 
 ///|

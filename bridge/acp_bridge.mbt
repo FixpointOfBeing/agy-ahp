@@ -8,7 +8,7 @@
 priv struct AcpChatSession {
   client : @acp.AcpClient
   acp_session_id : String
-  model_config_id : String?
+  mut model_config_id : String?
   mut current_model_id : String?
   config_option_ids : Set[String]
   mode_uses_legacy : Bool

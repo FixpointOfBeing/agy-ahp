@@ -209,20 +209,27 @@ async fn AhpHost::handle_chat_turn_cancelled(
 }
 
 ///|
+/// 校验并解析审批选项 ID：客户端显式传 `selectedOptionId` 时必须命中 `choices`，
+/// 未传时按 `approved` 布尔值自动选择首个匹配的选项。
 fn resolve_selected_choice_id(
   action_obj : Map[String, Json],
   approved : Bool,
   choices : Array[PermissionChoice],
-) -> String? {
+) -> Result[String?, String] {
   if action_obj.get("selectedOptionId") is Some(String(id)) {
-    return Some(id)
+    for c in choices {
+      if c.id == id {
+        return Ok(Some(id))
+      }
+    }
+    return Err("unknown selectedOptionId: \{id}")
   }
   for c in choices {
     if c.is_approve == approved {
-      return Some(c.id)
+      return Ok(Some(c.id))
     }
   }
-  None
+  Ok(None)
 }
 
 ///|
@@ -271,11 +278,19 @@ async fn AhpHost::handle_tool_call_confirmed(
   }
 
   let approved = action_obj.get("approved") is Some(True)
-  let selected_id = resolve_selected_choice_id(
-    action_obj,
-    approved,
-    pending.choices,
-  )
+  let selected_id = match
+    resolve_selected_choice_id(action_obj, approved, pending.choices) {
+    Ok(id) => id
+    Err(reason) => {
+      self.broadcast_action(
+        chat.resource,
+        raw_action,
+        origin~,
+        rejection_reason=reason,
+      )
+      return
+    }
+  }
 
   ctx.pending_approvals.remove(tool_call_id)
   if approved {
