@@ -3,15 +3,15 @@
 /// - `endpoint.mbt`：连接结构体、构造与通用发送（`notify`）
 /// - `client.mbt`：主动发 Request 并等回包（`call` 与 `waiting` 表）
 /// - `receive.mbt`：收消息主循环、解析与分发（`run`）
-pub struct Endpoint {
-  priv transport : &@peer.Frames
-  priv timeout_ms : Int32?
+struct Endpoint {
+  transport : &@peer.Frames
+  timeout_ms : Int32?
   // 写互斥锁：防止多个并发协程同时往同一条连接写帧导致内容交错（类似 Rust 的 tokio::sync::Mutex）
-  priv write_lock : @async.Mutex
+  write_lock : @async.Mutex
   // 等待另一端回复的请求表：key 为 id.key()，类似 Rust 的 HashMap<String, PendingCall>
-  priv waiting : Map[String, PendingCall]
-  priv mut next_id : Int64
-  priv mut closed : Bool
+  waiting : Map[String, PendingCall]
+  mut next_id : Int64
+  mut closed : Bool
 }
 
 ///|

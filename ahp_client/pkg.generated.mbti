@@ -12,9 +12,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct AhpClient {
-  // private fields
-}
+type AhpClient
 pub async fn AhpClient::cancel_turn(Self, String, String, duration? : Int64) -> Int64
 pub fn AhpClient::client_id(Self) -> String
 pub async fn AhpClient::confirm_tool_call(Self, String, String, String, Bool, selected_option_id? : String, reason? : String) -> Int64

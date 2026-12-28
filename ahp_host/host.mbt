@@ -50,24 +50,24 @@ priv struct ChatRecord {
 }
 
 ///|
-pub struct AhpHost {
-  priv mut server_seq : Int64
-  priv server_info : @ahp.ServerInfo
-  priv mut root_state : @ahp.RootState
-  priv default_directory : String?
-  priv allowed_roots : Array[String]
-  priv path_style : String?
-  priv hooks : AgentHooks
-  priv on_log : ((String) -> Unit)?
-  priv mut bg_group : @async.TaskGroup[Unit]?
-  priv mut session_config_schema : Json
-  priv mut session_config_defaults : Map[String, Json]
-  priv mut next_conn_id : Int
-  priv mut next_chat_seq : Int
-  priv mut next_part_seq : Int
-  priv clients : Map[Int, ConnectedClient]
-  priv sessions : Map[String, SessionRecord]
-  priv chats : Map[String, ChatRecord]
+struct AhpHost {
+  mut server_seq : Int64
+  server_info : @ahp.ServerInfo
+  mut root_state : @ahp.RootState
+  default_directory : String?
+  allowed_roots : Array[String]
+  path_style : String?
+  hooks : AgentHooks
+  on_log : ((String) -> Unit)?
+  mut bg_group : @async.TaskGroup[Unit]?
+  mut session_config_schema : Json
+  mut session_config_defaults : Map[String, Json]
+  mut next_conn_id : Int
+  mut next_chat_seq : Int
+  mut next_part_seq : Int
+  clients : Map[Int, ConnectedClient]
+  sessions : Map[String, SessionRecord]
+  chats : Map[String, ChatRecord]
 }
 
 ///|

@@ -1,11 +1,11 @@
 ///|
 /// 通用 ACP v1 客户端：通过 `@rpc.Endpoint`（stdio NDJSON 或内存通道）与任意 ACP v1 Agent 通信。
-pub struct AcpClient {
-  priv endpoint : @rpc.Endpoint
-  priv process : @process.Process?
-  priv stdin_writer : @process.WriteToProcess?
-  priv stdout_reader : @process.ReadFromProcess?
-  priv stderr_reader : @process.ReadFromProcess?
+struct AcpClient {
+  endpoint : @rpc.Endpoint
+  process : @process.Process?
+  stdin_writer : @process.WriteToProcess?
+  stdout_reader : @process.ReadFromProcess?
+  stderr_reader : @process.ReadFromProcess?
 }
 
 ///|

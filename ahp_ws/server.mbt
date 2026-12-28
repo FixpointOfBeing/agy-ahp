@@ -114,11 +114,11 @@ fn is_authorized(
 
 ///|
 /// 承载 `/healthz` 与 `/ahp` WebSocket 升级的服务实例。
-pub struct AhpServer {
-  priv http_server : @http.Server
-  priv config : ServerConfig
-  priv host : @ahp_host.AhpHost
-  priv mut next_conn_id : Int
+struct AhpServer {
+  http_server : @http.Server
+  config : ServerConfig
+  host : @ahp_host.AhpHost
+  mut next_conn_id : Int
 }
 
 ///|

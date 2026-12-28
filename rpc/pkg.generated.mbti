@@ -67,9 +67,7 @@ pub fn[T] unsupported_protocol_version_error(Array[String]) -> T raise @moonjrpc
 // Errors
 
 // Types and methods
-pub struct Endpoint {
-  // private fields
-}
+type Endpoint
 pub async fn Endpoint::call(Self, String, params? : @json.Json, timeout_ms? : Int32) -> @json.Json
 pub fn Endpoint::from_frames(&@peer.Frames, timeout_ms? : Int32?) -> Self
 pub fn Endpoint::from_lines(&@io.Reader, &@io.Writer, limit? : Int32, timeout_ms? : Int32?) -> Self

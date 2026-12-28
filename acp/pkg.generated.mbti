@@ -24,9 +24,7 @@ pub suberror AcpError {
 }
 
 // Types and methods
-pub struct AcpClient {
-  // private fields
-}
+type AcpClient
 pub async fn AcpClient::authenticate(Self, String, timeout_ms? : Int32) -> Unit
 pub async fn AcpClient::cancel(Self, String) -> Unit
 pub fn AcpClient::close(Self) -> Unit

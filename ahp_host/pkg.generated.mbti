@@ -36,9 +36,7 @@ pub(all) struct AgentHooks {
   on_chat_disposed : (async (String) -> Unit)?
 }
 
-pub struct AhpHost {
-  // private fields
-}
+type AhpHost
 pub fn AhpHost::active_turn_context(Self, String) -> TurnContext?
 pub fn AhpHost::default_directory(Self) -> String?
 pub fn AhpHost::from_turn_handler(async (TurnContext, TurnRequest) -> Unit, provider? : String, display_name? : String, description? : String, models? : Array[@ahp.SessionModelInfo], default_directory? : String, allowed_roots? : Array[String], server_name? : String, server_version? : String, on_log? : (String) -> Unit) -> Self
@@ -70,9 +68,7 @@ pub(all) struct PermissionChoice {
   is_approve : Bool
 }
 
-pub struct TurnContext {
-  // private fields
-}
+type TurnContext
 pub async fn TurnContext::cancel(Self) -> Unit
 pub fn TurnContext::chat_channel(Self) -> String
 pub async fn TurnContext::complete(Self) -> Unit

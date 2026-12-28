@@ -2,10 +2,10 @@
 /// 传输无关的 AHP 1.2.0 异步客户端 SDK（对标官方 Rust `ahp::Client`）。
 ///
 /// 不依赖 WebSocket：可直接承载于内存通道（单测）、stdio、自定义 `@peer.Frames` 或 `ahp_ws` 的 WebSocket 连接之上。
-pub struct AhpClient {
-  priv endpoint : @rpc.Endpoint
-  priv client_id : String
-  priv mut next_client_seq : Int64
+struct AhpClient {
+  endpoint : @rpc.Endpoint
+  client_id : String
+  mut next_client_seq : Int64
 }
 
 ///|

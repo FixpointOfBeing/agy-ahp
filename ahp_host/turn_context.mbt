@@ -44,17 +44,17 @@ priv struct PendingApproval {
 
 ///|
 /// 绑定到单轮进行中对话（`ActiveTurn`）的流式发射器与工具状态跟踪器。
-pub struct TurnContext {
-  priv host : AhpHost
-  priv session_channel : String
-  priv chat_channel : String
-  priv turn_id : String
-  priv started_ms : Int64
-  priv mut markdown_part_id : String?
-  priv mut reasoning_part_id : String?
-  priv started_tools : Set[String]
-  priv running_tools : Set[String]
-  priv pending_approvals : Map[String, PendingApproval]
+struct TurnContext {
+  host : AhpHost
+  session_channel : String
+  chat_channel : String
+  turn_id : String
+  started_ms : Int64
+  mut markdown_part_id : String?
+  mut reasoning_part_id : String?
+  started_tools : Set[String]
+  running_tools : Set[String]
+  pending_approvals : Map[String, PendingApproval]
 }
 
 ///|
