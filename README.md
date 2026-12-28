@@ -232,6 +232,22 @@ moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py
 - **Supported**: `ping`, `initialize` (SemVer negotiation), `reconnect` (snapshot recovery), `subscribe` (with graceful fallback to ordinary delivery on `flowControl` offers), `unsubscribe`, `listSessions`, `createSession`, `disposeSession`, `fetchTurns`, `resolveSessionConfig`, `resourceResolve`, `resourceList`, `resourceRead`, `dispatchAction` (`chat/turnStarted`, `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/draftChanged`, `chat/isReadChanged`, `session/configChanged`, `session/titleChanged`, `session/activeClientSet`, `session/isReadChanged`, `session/isArchivedChanged`, `root/configChanged`).
 - **Out of scope (returns standard JSON-RPC errors where applicable)**: persistent SQLite session storage & replay buffer, writable filesystem APIs & file watchers, Git changesets, remote terminals, and windowed flow control.
 
+## Troubleshooting
+
+- **First message in VS Code Agents Window spins for 30–90s before starting**:
+  Before sending `createSession` to any Remote Agent Host, VS Code Agents Window bundles all enabled local agent skills from `~/.copilot/skills`, `~/.agents/skills`, and `~/.claude/skills` (even when using a separate `--user-data-dir`) into a virtual `vscode-synced-customization` package. If one of those skill folders contains thousands of files (for example, a large local wiki/docs skill), the VS Code renderer will stall while hashing and copying every file.
+  **Fix**: Disable the heavy skill in Agents Window (**Customizations → Skills**), exclude that directory, or disable VS Code skill syncing in `settings.json` (`agy acp` still loads its own native skills independently):
+  ```json
+  {
+    "chat.agentSkillsLocations": {
+      "~/.copilot/skills": false
+    }
+  }
+  ```
+  *(Or set `"chat.useAgentSkills": false` to skip all VS Code skill bundling.)*
+- **Slow initial connect in huge build directories**:
+  When `--verbose` is enabled, redirect logs outside the workspace (e.g., `stdbuf -oL agy-ahp --verbose > /tmp/agy-ahp.log 2>&1`) so continuous log writes do not trigger repeated Git refreshes in VS Code.
+
 ## License
 
 [MIT](LICENSE)

@@ -232,6 +232,22 @@ moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py
 - **已支持**：`ping`、`initialize`（SemVer 协商）、`reconnect`（快照恢复）、`subscribe`（遇到 `flowControl` 提议按规范优雅回退普通投递）、`unsubscribe`、`listSessions`、`createSession`、`disposeSession`、`fetchTurns`、`resolveSessionConfig`、`resourceResolve`、`resourceList`、`resourceRead`、`dispatchAction`（`chat/turnStarted`、`chat/turnCancelled`、`chat/toolCallConfirmed`、`chat/draftChanged`、`chat/isReadChanged`、`session/configChanged`、`session/titleChanged`、`session/activeClientSet`、`session/isReadChanged`、`session/isArchivedChanged`、`root/configChanged`）。
 - **暂不在本期范围（未实现接口按 JSON-RPC 规范返回明确错误）**：SQLite 持久化与断线重连 Replay Buffer、可写文件接口与文件监听、Git Changesets 面板、远程终端（Terminal）及窗口流控。
 
+## 常见问题排查
+
+- **在 VS Code Agents Window 首次发消息时一直转圈 30~90 秒才开始响应**：
+  VS Code Agents Window 在向任意远程 Agent Host 发出 `createSession` 之前，会强制扫描 `$HOME` 下的 `~/.copilot/skills`、`~/.agents/skills`、`~/.claude/skills`（即使指定了独立的 `--user-data-dir` 也会扫描），并将所有启用 Skill 目录里的**每个子文件**逐个读取、算哈希并打包进 `vscode-synced-customization`。如果其中某个 Skill 目录包含数千个文件（例如大型本地文档/Wiki 类 Skill），VS Code 渲染进程会卡在打包阶段长达数十秒。
+  **解决方法**：在 Agents Window 左侧 **Customizations → Skills** 中关闭对应巨型 Skill，或在 VS Code `settings.json` 中排除对应目录（不影响 `agy acp` 自身加载其原生技能）：
+  ```json
+  {
+    "chat.agentSkillsLocations": {
+      "~/.copilot/skills": false
+    }
+  }
+  ```
+  *（或直接设置 `"chat.useAgentSkills": false` 彻底跳过 VS Code 侧的 Skill 同步打包。）*
+- **开启 `--verbose` 抓包排查时**：
+  请配合 `stdbuf -oL` 并将日志重定向到工作区之外（例如 `stdbuf -oL agy-ahp --verbose > /tmp/agy-ahp.log 2>&1`），避免 `stdout` 块缓冲导致日志文件为空，也避免持续写入工作区触发 VS Code 反复执行 `git status`。
+
 ## 开源协议
 
 [MIT](LICENSE)
