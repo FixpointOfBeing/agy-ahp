@@ -160,7 +160,7 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
 ///|
 fn default_directory_uri() -> String? {
   match @env.current_dir() {
-    Some(dir) => Some("file://\{dir}")
+    Some(dir) => Some(@ahp_host.path_to_file_uri(dir))
     None => None
   }
 }

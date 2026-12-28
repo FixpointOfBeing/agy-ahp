@@ -160,4 +160,23 @@ test "percent_decode_path and require_file_uri_path handle spaces and UTF-8 URIs
     @ahp_host.require_file_uri_path("file:///tmp/%F0%9F%9A%80/demo%201.md"),
     "/tmp/🚀/demo 1.md",
   )
+  // Windows 盘符 URI 与路径互转
+  assert_eq(
+    @ahp_host.require_file_uri_path("file:///C:/Users/Alice/my%20repo"),
+    "C:/Users/Alice/my repo",
+  )
+  assert_eq(
+    @ahp_host.require_file_uri_path(
+      "vscode-agent-host://127.0.0.1%3A18765/C:/Users/Alice?_ah=1",
+    ),
+    "C:/Users/Alice",
+  )
+  assert_eq(
+    @ahp_host.path_to_file_uri("C:\\Users\\Alice\\repo"),
+    "file:///C:/Users/Alice/repo",
+  )
+  assert_eq(
+    @ahp_host.path_to_file_uri("/home/alice/repo"),
+    "file:///home/alice/repo",
+  )
 }

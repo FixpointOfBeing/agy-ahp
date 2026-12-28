@@ -547,13 +547,21 @@ async test "reconnect restores surviving subscriptions in snapshot mode" {
 async test "resourceResolve and resourceList inspect local directories and reject missing paths" {
   with_mock_host(async fn(client) {
     let _ = do_initialize(client, initial_subscriptions=[])
+    let cwd = @env.current_dir().unwrap_or(".")
+    let cwd_uri = @ahp_host.path_to_file_uri(cwd)
+    let norm_cwd = cwd.replace_all(old="\\", new="/")
+    let wrapped_path = if norm_cwd.has_prefix("/") {
+      norm_cwd
+    } else {
+      "/\{norm_cwd}"
+    }
 
-    // /tmp 一定存在且为 directory
+    // 当前工作目录在 Linux / macOS / Windows 上一定存在且为 directory
     let resolved = client.call(
       "resourceResolve",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "uri": Json::string("file:///tmp"),
+        "uri": Json::string(cwd_uri),
       }),
     )
     guard resolved is Object(res_obj) else {
@@ -561,12 +569,14 @@ async test "resourceResolve and resourceList inspect local directories and rejec
     }
     assert_eq(res_obj.get("type"), Some(Json::string("directory")))
 
-    // 兼容 VS Code 远程包装 URI：vscode-agent-host://<authority>/tmp?...
+    // 兼容 VS Code 远程包装 URI：vscode-agent-host://<authority>/...
     let wrapped = client.call(
       "resourceResolve",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "uri": Json::string("vscode-agent-host://127.0.0.1%3A8766/tmp?_ah=abc"),
+        "uri": Json::string(
+          "vscode-agent-host://127.0.0.1%3A18765\{wrapped_path}?_ah=abc",
+        ),
       }),
     )
     guard wrapped is Object(w_obj) else {
@@ -574,12 +584,12 @@ async test "resourceResolve and resourceList inspect local directories and rejec
     }
     assert_eq(w_obj.get("type"), Some(Json::string("directory")))
 
-    // resourceList /tmp 返回 entries 数组
+    // resourceList 返回 entries 数组
     let listed = client.call(
       "resourceList",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "uri": Json::string("file:///tmp"),
+        "uri": Json::string(cwd_uri),
       }),
     )
     guard listed is Object(list_obj) else {
@@ -631,13 +641,16 @@ async test "createSession accepts provider-scheme session URIs and rejects reser
 async test "resourceRead reads UTF-8 and Base64 files and rejects directories or bad encoding" {
   with_mock_host(async fn(client) {
     let _ = do_initialize(client, initial_subscriptions=[])
+    let cwd = @env.current_dir().unwrap_or(".")
+    let cwd_uri = @ahp_host.path_to_file_uri(cwd)
+    let mod_uri = @ahp_host.path_to_file_uri("\{cwd}/moon.mod")
 
     // 读取仓库内的 moon.mod（UTF-8）
     let utf8 = client.call(
       "resourceRead",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "uri": Json::string("file:///home/fixpointofbeing/Workspace/agy-ahp/moon.mod"),
+        "uri": Json::string(mod_uri),
         "encoding": Json::string("utf-8"),
       }),
     )
@@ -653,7 +666,7 @@ async test "resourceRead reads UTF-8 and Base64 files and rejects directories or
       "resourceRead",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "uri": Json::string("file:///home/fixpointofbeing/Workspace/agy-ahp/moon.mod"),
+        "uri": Json::string(mod_uri),
         "encoding": Json::string("base64"),
       }),
     )
@@ -670,7 +683,7 @@ async test "resourceRead reads UTF-8 and Base64 files and rejects directories or
       "resourceRead",
       params=Json::object({
         "channel": Json::string("ahp-root://"),
-        "uri": Json::string("file:///tmp"),
+        "uri": Json::string(cwd_uri),
       }),
     )
     assert_eq(dir_err.code, @rpc.not_found)

@@ -98,14 +98,27 @@ fn simulated_acp_python_script() -> String {
 }
 
 ///|
+#cfg(platform="windows")
+fn python_command() -> String {
+  "python"
+}
+
+///|
+#cfg(not(platform="windows"))
+fn python_command() -> String {
+  "python3"
+}
+
+///|
 async test "with_ws_client + AhpServer + new_acp_host bridges spawned simulated ACP v1 subprocess end-to-end" {
+  let cwd_uri = @ahp_host.path_to_file_uri(@env.current_dir().unwrap_or("."))
   let host = @bridge.new_acp_host(
-    command="python3",
+    command=python_command(),
     args=["-u", "-c", simulated_acp_python_script()],
     provider="sim-acp",
     display_name="Simulated ACP",
     auth_method="mock-oauth",
-    default_directory="file:///tmp",
+    default_directory=cwd_uri,
   )
   let srv = @ahp_ws.AhpServer::bind(
     @ahp_ws.ServerConfig::{

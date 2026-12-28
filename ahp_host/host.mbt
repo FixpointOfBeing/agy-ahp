@@ -70,12 +70,24 @@ pub struct AhpHost {
 }
 
 ///|
+#cfg(platform="windows")
+fn default_path_style() -> String {
+  "windows"
+}
+
+///|
+#cfg(not(platform="windows"))
+fn default_path_style() -> String {
+  "posix"
+}
+
+///|
 /// 使用完整 `AgentHooks` 创建 `AhpHost`。
 pub fn AhpHost::new(
   agent : @ahp.AgentInfo,
   hooks : AgentHooks,
   default_directory? : String,
-  path_style~ : String = "posix",
+  path_style~ : String = default_path_style(),
   server_name~ : String = "agy-ahp",
   server_version~ : String = "0.1.0",
   on_log? : (String) -> Unit,

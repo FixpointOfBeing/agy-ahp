@@ -47,8 +47,26 @@ fn strip_query_and_fragment(raw : String) -> String {
   }
 }
 
+fn is_ascii_letter(u : UInt16) -> Bool {
+  (u >= 'a'.to_int().to_uint16() && u <= 'z'.to_int().to_uint16()) ||
+  (u >= 'A'.to_int().to_uint16() && u <= 'Z'.to_int().to_uint16())
+}
+
 ///|
-/// 将 `file://` 或 `vscode-agent-host://<authority>/...` 资源 URI 解析为本地文件路径。
+/// 将本地路径转换为标准 `file://` URI（同时兼容 POSIX `/home/...` 与 Windows `C:\Users\...`）。
+pub fn path_to_file_uri(path : String) -> String {
+  let normalized = path.replace_all(old="\\", new="/")
+  if normalized.has_prefix("/") {
+    "file://\{normalized}"
+  } else {
+    "file:///\{normalized}"
+  }
+}
+
+///|
+/// 将 AHP 资源 URI 解析为本地文件路径，兼容：
+/// - `file:///path/to/dir`、`file://localhost/path/to/dir` 与 Windows `file:///C:/Users/...`
+/// - VS Code 远程工作区包装格式 `vscode-agent-host://<authority>/path/to/dir?...`
 pub fn require_file_uri_path(uri : String) -> String raise @moonjrpc.Failed {
   let raw_path : String = if uri.has_prefix("file://") {
     let rest = strip_query_and_fragment(uri[7:].to_owned())
@@ -72,7 +90,16 @@ pub fn require_file_uri_path(uri : String) -> String raise @moonjrpc.Failed {
     @rpc.invalid_params_error("unsupported resource URI scheme: \{uri}")
   }
 
-  let path = percent_decode_path(raw_path)
+  let decoded = percent_decode_path(raw_path)
+  // Windows file:///C:/... 去掉驱动器盘符前的多余斜杠，还原为 C:/...
+  let path = if decoded.length() >= 3 &&
+    decoded[0] == '/' &&
+    is_ascii_letter(decoded[1]) &&
+    decoded[2] == ':' {
+    decoded[1:].to_owned()
+  } else {
+    decoded
+  }
   if path.length() == 0 {
     @rpc.invalid_params_error("empty file path in URI: \{uri}")
   }
@@ -171,7 +198,7 @@ async fn AhpHost::handle_resource_resolve(
   }
 
   let res : Map[String, Json] = {
-    "uri": Json::string("file://\{canonical}"),
+    "uri": Json::string(path_to_file_uri(canonical)),
     "type": Json::string(file_kind_to_resource_type(kind)),
   }
   if !(kind is Directory) {
