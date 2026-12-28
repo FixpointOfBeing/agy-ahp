@@ -1,5 +1,8 @@
 # agy-ahp — Google Antigravity 与 ACP-to-AHP 协议桥接器 / 适配器（含 MoonBit AHP SDK）
 
+[![CI](https://github.com/FixpointOfBeing/agy-ahp/actions/workflows/ci.yml/badge.svg)](https://github.com/FixpointOfBeing/agy-ahp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 [English](README.md) | 简体中文
 
 **`agy-ahp`** 是一个基于 [MoonBit](https://www.moonbitlang.com/) 原生实现的轻量级 **ACP-to-AHP 桥接器 / 适配器（ACP AHP Bridge / Adapter / Adaptor）** 与可复用 **[Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK**，让 **VS Code Agents Window**（`code --agents`，通过 `chat.remoteAgentHosts`）可以直接连接 **Google Antigravity**（`agy acp`）或任意兼容 [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) 的 AI 编程助手：
@@ -36,9 +39,9 @@ VS Code Agents Window / AHP Client
 ## 一键编译安装（`~/.local/bin/agy-ahp`）
 
 前置环境：
-- [MoonBit 工具链](https://www.moonbitlang.com/download/)（`moon` 0.1.x / MoonBit 1.0）
-- [Google Antigravity CLI](https://antigravity.google/)（`$PATH` 中存在已登录的 `agy`），或任意兼容 ACP v1 的 CLI Agent（`--mock` 模式不需要）
-- `python3` / `python` *（可选，仅运行 `moon test` 中的模拟 ACP 子进程端到端测试时需要；日常运行桥接服务零 Python 依赖）*
+- [MoonBit 工具链](https://www.moonbitlang.com/download/)（`moonc >= 1.0.0-rc3`）
+- [Google Antigravity CLI](https://antigravity.google/)（`$PATH` 中存在已登录的 `agy`），或任意兼容 ACP v1 的 CLI Agent（`--mock` 或 `examples/client_demo` 不需要）
+- `python3` / `python` *（可选，仅运行 `moon test` 中的模拟 ACP 子进程端到端测试或 `examples/fake_acp_agent.py` 时需要；日常运行桥接服务零 Python 依赖）*
 
 运行安装脚本即可自动编译 Native Release 并原子安装至 `~/.local/bin/agy-ahp`：
 
@@ -207,6 +210,21 @@ async fn run_client() -> Unit {
     },
   )
 }
+```
+
+## 可运行示例
+
+完整示例说明见 [`examples/README.md`](examples/README.md)（无需安装 `agy` 即可直接复现）：
+
+```bash
+# 1. 自包含的回环 WebSocket 客户端 + 自定义 AhpHost 流式端到端示例
+moon run examples/client_demo
+
+# 2. 自定义 MoonBit AHP Host 示例（监听 127.0.0.1:18766/ahp，含交互式工具审批）
+moon run examples/custom_host
+
+# 3. 使用独立伪 ACP 脚本验证完整 ACP v1 -> AHP 1.2.0 桥接链路
+moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py
 ```
 
 ## 协议支持范围

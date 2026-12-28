@@ -1,5 +1,8 @@
 # agy-ahp — Google Antigravity & ACP-to-AHP Bridge / Adapter (+ MoonBit AHP SDK)
 
+[![CI](https://github.com/FixpointOfBeing/agy-ahp/actions/workflows/ci.yml/badge.svg)](https://github.com/FixpointOfBeing/agy-ahp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 English | [简体中文](README.zh-CN.md)
 
 **`agy-ahp`** is a lightweight, native **ACP-to-AHP bridge / adapter (adaptor) and gateway** plus a reusable **[Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK** written in [MoonBit](https://www.moonbitlang.com/). It lets **VS Code Agents Window** (`code --agents`, via `chat.remoteAgentHosts`) connect directly to **Google Antigravity** (`agy acp`) or any [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) coding agent:
@@ -36,9 +39,9 @@ VS Code Agents Window / AHP Client
 ## Quick Install (`~/.local/bin/agy-ahp`)
 
 Prerequisites:
-- [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moon` 0.1.x / MoonBit 1.0)
-- [Google Antigravity CLI](https://antigravity.google/) (`agy` on `$PATH`, signed in) — or any ACP v1 CLI agent (not needed for `--mock`)
-- `python3` / `python` *(optional, only required when running the simulated ACP subprocess E2E test in `moon test`; not needed at runtime)*
+- [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moonc >= 1.0.0-rc3`)
+- [Google Antigravity CLI](https://antigravity.google/) (`agy` on `$PATH`, signed in) — or any ACP v1 CLI agent (not needed for `--mock` or `examples/client_demo`)
+- `python3` / `python` *(optional, only required when running the simulated ACP subprocess E2E test in `moon test` or `examples/fake_acp_agent.py`; not needed at runtime)*
 
 Build and install to `~/.local/bin/agy-ahp` in one step:
 
@@ -207,6 +210,21 @@ async fn run_client() -> Unit {
     },
   )
 }
+```
+
+## Runnable Examples
+
+See [`examples/README.md`](examples/README.md) for standalone reproducible demos (no `agy` installation required):
+
+```bash
+# 1. Self-contained WebSocket Client + custom AhpHost end-to-end streaming demo
+moon run examples/client_demo
+
+# 2. Custom MoonBit AHP Host on 127.0.0.1:18766/ahp (with interactive tool approval)
+moon run examples/custom_host
+
+# 3. Full ACP v1 -> AHP 1.2.0 bridge backed by a minimal standalone Python ACP script
+moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py
 ```
 
 ## Protocol Scope

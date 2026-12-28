@@ -47,3 +47,9 @@ jobs:
 
       - name: Run full test suite
         run: moon test
+
+      - name: Build release bridge binary
+        run: moon build --release cmd/main
+
+      - name: Run end-to-end client_demo example
+        run: moon run examples/client_demo
