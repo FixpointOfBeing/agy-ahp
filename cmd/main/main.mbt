@@ -196,6 +196,75 @@ fn log_with_timestamp(line : String) -> Unit {
 }
 
 ///|
+fn format_elapsed_tenths(elapsed_ms : Int64) -> String {
+  let clamped = if elapsed_ms < 0L { 0L } else { elapsed_ms }
+  let secs = clamped / 1000L
+  let tenths = (clamped % 1000L) / 100L
+  "\{secs}.\{tenths}s"
+}
+
+///|
+async fn write_stderr(text : String) -> Unit {
+  @stdio.stderr.write(text) catch {
+    err => if @async.is_being_cancelled() { raise err }
+  }
+}
+
+///|
+/// 在启动认证期间以单行状态动画告知用户当前阶段（不显示误导性的百分比进度条）。
+async fn run_status_spinner(
+  started_ms : Int64,
+  stage_ref : Ref[String],
+) -> Unit {
+  let frames : Array[String] = ["-", "\\", "|", "/"]
+  let mut idx = 0
+  let mut last_len = 0
+  for ;; {
+    let elapsed = format_elapsed_tenths(
+      @env.now().reinterpret_as_int64() - started_ms,
+    )
+    let line = "[\{frames[idx % frames.length()]}] \{stage_ref.val} (\{elapsed})"
+    let pad = if last_len > line.length() {
+      " ".repeat(last_len - line.length())
+    } else {
+      ""
+    }
+    last_len = line.length()
+    write_stderr("\r\{line}\{pad}")
+    idx += 1
+    @async.sleep(150)
+  }
+}
+
+///|
+fn format_startup_error(err : Error) -> String {
+  match err {
+    @bridge.AcpStartupError(msg) => msg
+    other => "\{other}"
+  }
+}
+
+///|
+fn print_listening_banner(opts : CliOptions, actual_port : Int) -> Unit {
+  let mode_label = if opts.mock_mode {
+    "Mock Host"
+  } else {
+    "ACP bridge (\{opts.acp_cmd} \{opts.acp_args.join(" ")})"
+  }
+  println("agy-ahp listening [\{mode_label}]:")
+  println("  Health check : http://\{opts.host}:\{actual_port}/healthz")
+  println("  AHP WebSocket: ws://\{opts.host}:\{actual_port}\{opts.ws_path}")
+  println("  VS Code addr : \{opts.host}:\{actual_port}\{opts.ws_path}")
+  if opts.verbose {
+    println("  Wire-tap log : enabled (raw JSON-RPC frames printed to stdout)")
+  } else {
+    println(
+      "  Wire-tap log : off (pass --verbose to inspect raw JSON-RPC frames)",
+    )
+  }
+}
+
+///|
 async fn main {
   let opts = parse_cli_args(@env.args())
   if opts.show_help {
@@ -203,10 +272,22 @@ async fn main {
     return
   }
 
+  let startup_active : Ref[Bool] = Ref(!opts.mock_mode)
+  let startup_stderr : Array[String] = []
+  let stage_ref : Ref[String] = Ref("Starting \{opts.acp_cmd}...")
+
   let on_log : ((String) -> Unit)? = if opts.quiet {
     None
   } else {
-    Some(log_with_timestamp)
+    Some(fn(line) {
+      if startup_active.val {
+        if line.has_prefix("[acp stderr]") && startup_stderr.length() < 12 {
+          startup_stderr.push(line)
+        }
+        return
+      }
+      log_with_timestamp(line)
+    })
   }
   let default_directory = default_directory_uri()
   let allowed_roots : Array[String]? = if opts.allowed_dirs.length() > 0 {
@@ -219,11 +300,7 @@ async fn main {
     None
   }
   let host = if opts.mock_mode {
-    @ahp_host.AhpHost::new_mock(
-      default_directory?,
-      allowed_roots?,
-      on_log?,
-    )
+    @ahp_host.AhpHost::new_mock(default_directory?, allowed_roots?, on_log?)
   } else {
     @bridge.new_acp_host(
       command=opts.acp_cmd,
@@ -233,6 +310,8 @@ async fn main {
       auth_method?=opts.acp_auth_method,
       default_directory?,
       allowed_roots?,
+      strict_startup=true,
+      on_startup_stage=stage => stage_ref.val = stage,
       on_log?,
     )
   }
@@ -247,21 +326,56 @@ async fn main {
     on_log,
   }
 
-  let srv = @ahp_ws.AhpServer::bind(config, host)
-  let actual_port = srv.port()
-  let mode_label = if opts.mock_mode {
-    "Mock Host"
-  } else {
-    "ACP bridge (\{opts.acp_cmd} \{opts.acp_args.join(" ")})"
+  if opts.mock_mode {
+    let srv = @ahp_ws.AhpServer::bind(config, host)
+    defer srv.close()
+    print_listening_banner(opts, srv.port())
+    srv.run()
+    return
   }
-  println("agy-ahp listening [\{mode_label}]:")
-  println("  Health check : http://\{opts.host}:\{actual_port}/healthz")
-  println("  AHP WebSocket: ws://\{opts.host}:\{actual_port}\{opts.ws_path}")
-  println("  VS Code addr : \{opts.host}:\{actual_port}\{opts.ws_path}")
-  if opts.verbose {
-    println("  Wire-tap log : enabled (raw JSON-RPC frames printed to stdout)")
-  } else {
-    println("  Wire-tap log : off (pass --verbose to inspect raw JSON-RPC frames)")
+
+  let started_ms = @env.now().reinterpret_as_int64()
+  // 先完成 ACP 启动与认证门控，认证成功后再绑定并对外提供 AHP 服务；失败则直接退出
+  host.with_background_group(auto_start=false, async fn() {
+    @async.with_task_group(async fn(ui_group) {
+      if !opts.quiet {
+        ui_group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+          run_status_spinner(started_ms, stage_ref)
+        })
+      }
+      host.start_background()
+      ui_group.return_immediately(())
+    })
+    startup_active.val = false
+    if !opts.quiet {
+      let elapsed = format_elapsed_tenths(
+        @env.now().reinterpret_as_int64() - started_ms,
+      )
+      write_stderr(
+        "\r[ok] \{opts.acp_cmd} authenticated and ready (\{elapsed})                    \n",
+      )
+    }
+    let srv = @ahp_ws.AhpServer::bind(config, host)
+    defer srv.close()
+    print_listening_banner(opts, srv.port())
+    srv.run()
+  }) catch {
+    err => {
+      if @async.is_being_cancelled() {
+        raise err
+      }
+      let msg = format_startup_error(err)
+      if startup_active.val {
+        write_stderr(
+          "\r[error] failed to start/authenticate \{opts.acp_cmd}: \{msg}                    \n",
+        )
+        for line in startup_stderr {
+          write_stderr("  \{line}\n")
+        }
+      } else {
+        write_stderr("[error] server failed: \{msg}\n")
+      }
+      @env.exit(1)
+    }
   }
-  srv.run()
 }

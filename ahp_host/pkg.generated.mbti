@@ -50,9 +50,10 @@ pub fn AhpHost::server_seq(Self) -> Int64
 pub fn AhpHost::session_config_defaults(Self) -> Map[String, @json.Json]
 pub fn AhpHost::set_session_config_schema(Self, @json.Json, Map[String, @json.Json]) -> Unit
 pub fn AhpHost::snapshot_for(Self, String) -> @ahp.Snapshot?
+pub async fn AhpHost::start_background(Self) -> Unit
 pub async fn AhpHost::update_agent_models(Self, String, Array[@ahp.SessionModelInfo]) -> Unit
 pub async fn AhpHost::update_chat_and_session_title(Self, String, String) -> Unit
-pub async fn AhpHost::with_background_group(Self, async () -> Unit) -> Unit
+pub async fn AhpHost::with_background_group(Self, auto_start? : Bool, async () -> Unit) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ApprovalOutcome {

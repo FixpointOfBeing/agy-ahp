@@ -174,10 +174,18 @@ pub fn AhpHost::from_turn_handler(
 
 ///|
 /// 在宿主级结构化并发作用域中运行 `body`（供常驻子进程预热与跨连接后台任务挂载）。
+/// - 若已在外部进入过 `with_background_group`，则直接复用当前作用域执行 `body()`（避免重复拉起后台任务）；
+/// - `auto_start=true`（默认）：后台异步拉起 `on_background_start` 并立即进入 `body()`；
+/// - `auto_start=false`：由调用方显式调用 `start_background()` 完成同步启动门控后再进入服务循环。
 pub async fn AhpHost::with_background_group(
   self : AhpHost,
+  auto_start~ : Bool = true,
   body : async () -> Unit,
 ) -> Unit {
+  if self.bg_group is Some(_) {
+    body()
+    return
+  }
   @async.with_task_group(async fn(group) {
     self.bg_group = Some(group)
     defer {
@@ -186,13 +194,23 @@ pub async fn AhpHost::with_background_group(
       }
       self.bg_group = None
     }
-    if self.hooks.on_background_start is Some(start_fn) {
+    if auto_start && self.hooks.on_background_start is Some(start_fn) {
       group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
         start_fn(group, self)
       })
     }
     body()
   })
+}
+
+///|
+/// 在当前 `with_background_group` 作用域内同步执行 `on_background_start` 钩子。
+/// 适用于启动门控场景（例如等待外部 ACP 进程完成认证后再绑定对外端口）；若启动失败则直接向上抛错。
+pub async fn AhpHost::start_background(self : AhpHost) -> Unit {
+  if self.hooks.on_background_start is Some(start_fn) &&
+    self.bg_group is Some(group) {
+    start_fn(group, self)
+  }
 }
 
 ///|

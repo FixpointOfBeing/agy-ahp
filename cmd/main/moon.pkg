@@ -5,6 +5,8 @@ import {
   "fixpointofbeing/agy-ahp/ahp_host",
   "fixpointofbeing/agy-ahp/ahp_ws",
   "fixpointofbeing/agy-ahp/bridge",
+  "moonbitlang/async",
+  "moonbitlang/async/stdio",
   "moonbitlang/core/env",
 }
 

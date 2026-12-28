@@ -5,6 +5,13 @@
 /// 本包仅负责将 ACP 子进程的 stdio 会话与 `@ahp_host.AgentHooks` / `@ahp_host.TurnContext` 对接。
 
 ///|
+/// 严格启动模式（`strict_startup=true`）下，ACP 子进程启动、认证或模型探测失败时抛出的错误。
+#derive(Eq, Debug)
+pub(all) suberror AcpStartupError {
+  AcpStartupError(String)
+}
+
+///|
 priv struct AcpChatSession {
   client : @acp.AcpClient
   acp_session_id : String
@@ -22,6 +29,9 @@ priv struct AcpBridge {
   command : String
   args : Array[String]
   auth_method : String?
+  strict_startup : Bool
+  startup_timeout_ms : Int
+  on_startup_stage : ((String) -> Unit)?
   start_lock : @async.Mutex
   mut shared_acp : @acp.AcpClient?
   mut shared_acp_gen : Int
@@ -33,6 +43,7 @@ priv struct AcpBridge {
 ///|
 fn format_bridge_error(err : Error) -> String {
   match err {
+    AcpStartupError(msg) => msg
     @moonjrpc.Failed(f) => "[\{f.code}] \{f.message}"
     @acp.AcpError::ProtocolError(msg) => msg
     other => "\{other}"
@@ -52,6 +63,13 @@ fn format_tool_json(json : Json?) -> String? {
 fn AcpBridge::log(self : AcpBridge, msg : String) -> Unit {
   if self.host_ref is Some(host) {
     host.log(msg)
+  }
+}
+
+///|
+fn AcpBridge::report_stage(self : AcpBridge, stage : String) -> Unit {
+  if self.on_startup_stage is Some(cb) {
+    cb(stage)
   }
 }
 
@@ -99,6 +117,7 @@ async fn AcpBridge::ensure_shared_acp(
   }
 
   let started = @env.now().reinterpret_as_int64()
+  self.report_stage("Starting \{self.command} \{self.args.join(" ")}...")
   self.log("[acp] spawning shared process: \{self.command} \{self.args.join(" ")}")
   let client = @acp.AcpClient::spawn(
     group,
@@ -122,6 +141,7 @@ async fn AcpBridge::ensure_shared_acp(
   let init_res = client.initialize()
   if init_res.auth_methods.length() > 0 {
     let chosen_auth = self.auth_method.unwrap_or(init_res.auth_methods[0].id)
+    self.report_stage("Authenticating \{self.command} (\{chosen_auth})...")
     self.log("[acp] authenticating shared process with '\{chosen_auth}'")
     client.authenticate(chosen_auth)
   }
@@ -133,39 +153,54 @@ async fn AcpBridge::ensure_shared_acp(
 }
 
 ///|
-/// 后台预热共享 ACP 进程并提前探测一次模型列表与配置表单。
+/// 启动共享 ACP 进程并完成认证与模型/配置探测。
+/// - `strict_startup=true`：加超时保护并将任何启动/认证失败向上抛出（供 CLI 启动门控快速退出）；
+/// - `strict_startup=false`：后台静默预热，失败仅记录日志，留待后续 `createSession` 重试。
 async fn AcpBridge::prewarm(
   self : AcpBridge,
   group : @async.TaskGroup[Unit],
   host : @ahp_host.AhpHost,
 ) -> Unit {
-  let client = self.ensure_shared_acp(group) catch {
-    err => {
-      if @async.is_being_cancelled() {
-        raise err
-      }
-      self.log(
-        "[acp] prewarm failed (will retry on createSession): \{format_bridge_error(err)}",
-      )
-      return
+  let run_prewarm = async fn() {
+    let client = self.ensure_shared_acp(group)
+    let cwd = match host.default_directory() {
+      Some(uri) => @ahp_host.file_uri_to_path(uri)
+      None => @env.current_dir().unwrap_or(".")
+    }
+    self.report_stage("Loading models and session config...")
+    let probe = client.new_session(cwd)
+    let _ = self.sync_models(host, probe)
+    let _ = self.sync_config(host, probe)
+    client.close_session(probe.session_id) catch {
+      err => if @async.is_being_cancelled() { raise err }
     }
   }
-  let cwd = match host.default_directory() {
-    Some(uri) => @ahp_host.file_uri_to_path(uri)
-    None => @env.current_dir().unwrap_or(".")
-  }
-  let probe = client.new_session(cwd) catch {
-    err => {
-      if @async.is_being_cancelled() {
-        raise err
+
+  if self.strict_startup {
+    let timeout_secs = self.startup_timeout_ms / 1000
+    let timeout_err = AcpStartupError(
+      "timed out after \{timeout_secs}s waiting for \{self.command} authentication",
+    )
+    @async.with_timeout(self.startup_timeout_ms, error=timeout_err, run_prewarm) catch {
+      err => {
+        if @async.is_being_cancelled() {
+          raise err
+        }
+        self.close_all()
+        raise AcpStartupError(format_bridge_error(err))
       }
-      return
     }
-  }
-  let _ = self.sync_models(host, probe)
-  let _ = self.sync_config(host, probe)
-  client.close_session(probe.session_id) catch {
-    err => if @async.is_being_cancelled() { raise err }
+  } else {
+    run_prewarm() catch {
+      err => {
+        if @async.is_being_cancelled() {
+          raise err
+        }
+        self.log(
+          "[acp] prewarm failed (will retry on createSession): \{format_bridge_error(err)}",
+        )
+      }
+    }
   }
 }
 
@@ -233,6 +268,9 @@ pub fn new_acp_host(
   default_directory? : String,
   allowed_roots? : Array[String],
   server_version~ : String = "0.1.0",
+  strict_startup~ : Bool = false,
+  startup_timeout_ms~ : Int = 60_000,
+  on_startup_stage? : (String) -> Unit,
   on_log? : (String) -> Unit,
 ) -> @ahp_host.AhpHost {
   let bridge = AcpBridge::{
@@ -240,6 +278,9 @@ pub fn new_acp_host(
     command,
     args,
     auth_method,
+    strict_startup,
+    startup_timeout_ms,
+    on_startup_stage,
     start_lock: @async.Mutex::Mutex(),
     shared_acp: None,
     shared_acp_gen: 0,

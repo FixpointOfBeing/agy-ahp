@@ -226,3 +226,91 @@ async test "with_ws_client + AhpServer + new_acp_host bridges spawned simulated 
     })
   })
 }
+
+///|
+fn failing_auth_acp_python_script() -> String {
+  let lines : Array[String] = [
+    "import json, sys",
+    "sys.stdin.reconfigure(encoding='utf-8')",
+    "sys.stdout.reconfigure(encoding='utf-8', newline='\\n')",
+    "for raw in sys.stdin:",
+    "    raw = raw.strip()",
+    "    if not raw: continue",
+    "    msg = json.loads(raw)",
+    "    rid, meth = msg.get('id'), msg.get('method')",
+    "    if meth == 'initialize':",
+    "        resp = {'jsonrpc': '2.0', 'id': rid, 'result': {'protocolVersion': 1, 'authMethods': [{'id': 'oauth-personal', 'name': 'OAuth'}]}}",
+    "    elif meth == 'authenticate':",
+    "        resp = {'jsonrpc': '2.0', 'id': rid, 'error': {'code': -32001, 'message': 'OAuth token expired'}}",
+    "    else:",
+    "        resp = {'jsonrpc': '2.0', 'id': rid, 'result': None}",
+    "    sys.stdout.write(json.dumps(resp) + '\\n')",
+    "    sys.stdout.flush()",
+  ]
+  lines.join("\n")
+}
+
+///|
+async test "strict_startup authenticates and loads models before server bind, and raises on auth failure" {
+  let cwd_uri = @ahp_host.path_to_file_uri(@env.current_dir().unwrap_or("."))
+
+  // 1) 正常认证：start_background 返回时已同步真实模型，且回调收到各阶段文案
+  let ok_b64 = @ahp_host.encode_base64(
+    @utf8.encode(simulated_acp_python_script()),
+  )
+  let ok_stages : Array[String] = []
+  let ok_host = @bridge.new_acp_host(
+    command=python_command(),
+    args=["-u", "-c", "import base64;exec(base64.b64decode('\{ok_b64}'))"],
+    provider="sim-acp",
+    display_name="Simulated ACP",
+    auth_method="mock-oauth",
+    default_directory=cwd_uri,
+    strict_startup=true,
+    startup_timeout_ms=15_000,
+    on_startup_stage=s => ok_stages.push(s),
+  )
+  @async.with_timeout(20_000, async fn() {
+    ok_host.with_background_group(auto_start=false, async fn() {
+      ok_host.start_background()
+      let root = @ahp.RootState::from_json(ok_host.root_snapshot().state)
+      assert_eq(root.agents[0].models.length(), 2)
+      assert_eq(root.agents[0].models[0].id, "model-a")
+      assert_eq(root.agents[0].models[1].id, "model-b")
+    })
+  })
+  assert_true(ok_stages.iter().any(s => s.contains("Authenticating")))
+  assert_true(ok_stages.iter().any(s => s.contains("Loading models")))
+
+  // 2) 认证失败：strict_startup 直接抛出 AcpStartupError，阻止后续绑定端口
+  let fail_b64 = @ahp_host.encode_base64(
+    @utf8.encode(failing_auth_acp_python_script()),
+  )
+  let fail_host = @bridge.new_acp_host(
+    command=python_command(),
+    args=["-u", "-c", "import base64;exec(base64.b64decode('\{fail_b64}'))"],
+    provider="sim-acp",
+    display_name="Simulated ACP",
+    auth_method="oauth-personal",
+    default_directory=cwd_uri,
+    strict_startup=true,
+    startup_timeout_ms=15_000,
+  )
+  let failed_msg : String? = @async.with_timeout(20_000, async fn() {
+    try {
+      fail_host.with_background_group(auto_start=false, async fn() {
+        fail_host.start_background()
+      })
+      None
+    } catch {
+      @bridge.AcpStartupError(msg) => Some(msg)
+      err => raise err
+    }
+  })
+  assert_true(
+    match failed_msg {
+      Some(msg) => msg.contains("OAuth token expired")
+      None => false
+    },
+  )
+}
