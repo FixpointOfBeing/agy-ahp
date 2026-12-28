@@ -106,7 +106,12 @@ fn is_authorized(
     Some(val) if val.has_prefix("Bearer ") => Some(val[7:].to_owned())
     _ =>
       match query {
-        Some(q) => extract_query_param(q, "token")
+        // 同时接受通用 `?token=` 与 VS Code `connectionToken` 使用的 `?tkn=`
+        Some(q) =>
+          match extract_query_param(q, "token") {
+            Some(tok) => Some(tok)
+            None => extract_query_param(q, "tkn")
+          }
         None => None
       }
   }

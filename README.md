@@ -94,7 +94,7 @@ agy-ahp --quiet
 | `--host <addr>` | `127.0.0.1` | TCP bind address |
 | `--port <port>` | `18765` | TCP listen port (`0` selects an ephemeral port) |
 | `--path <path>` | `/ahp` | WebSocket endpoint path |
-| `--token <token>` | *(none)* | Optional auth token (`Authorization: Bearer <token>` or `?token=<token>`, constant-time check) |
+| `--token <token>` | *(none)* | Optional auth token (`Authorization: Bearer <token>`, `?token=<token>`, or VS Code `?tkn=<token>`, constant-time check) |
 | `--allow-dir <path>` | *(current working dir)* | Repeatable workspace root allowed for `resource*` APIs (symlink-safe `realpath` check) |
 | `--allow-origin <url>` | `vscode-file://vscode-app` | Repeatable extra WebSocket `Origin` allowlist (VS Code Agents Window's Electron origin and originless native clients are allowed by default) |
 | `--acp-cmd <cmd>` | `agy` | ACP v1 agent executable |

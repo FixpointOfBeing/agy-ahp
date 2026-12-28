@@ -49,6 +49,8 @@ pub fn AgentInfo::to_json(self : AgentInfo) -> Json {
     "displayName": Json::string(self.display_name),
     "description": Json::string(self.description),
     "models": Json::array(self.models.map(m => m.to_json())),
+    // 显式声明空列表，告知客户端宿主已自行完成模型鉴权，无需再触发协议层认证流程
+    "protectedResources": Json::array([]),
   })
 }
 

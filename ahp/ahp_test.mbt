@@ -107,6 +107,7 @@ test "RootState, Snapshot, and InitializeResult serialize to AHP 1.2.0 wire JSON
                   "name": Json::string("Default"),
                 }),
               ]),
+              "protectedResources": Json::array([]),
             }),
           ]),
           "activeSessions": Json::number(0.0),

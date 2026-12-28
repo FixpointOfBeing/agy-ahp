@@ -25,7 +25,7 @@ fn print_usage() -> Unit {
   println("  --host <addr>         Bind address (default: 127.0.0.1)")
   println("  --port <port>         Listen port (default: 18765)")
   println("  --path <path>         WebSocket path (default: /ahp)")
-  println("  --token <token>       Optional Bearer / ?token= auth token")
+  println("  --token <token>       Optional Bearer / ?token= / ?tkn= auth token")
   println("  --allow-dir <path>    Allowed workspace root for resource* APIs (repeatable; default: cwd)")
   println("  --allow-origin <url>  Extra allowed WebSocket Origin (repeatable; default allows vscode-file://vscode-app)")
   println("  --acp-cmd <cmd>       ACP v1 executable (default: agy)")
@@ -155,6 +155,13 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
       }
     }
     i += 1
+  }
+
+  // 规范化 WebSocket 路径，确保始终以 `/` 开头（避免出现 `ws://host:port?token=...` 缺少斜杠）
+  if ws_path.length() == 0 {
+    ws_path = "/"
+  } else if !ws_path.has_prefix("/") {
+    ws_path = "/\{ws_path}"
   }
 
   // 未自定义命令且未显式传参时，默认执行 `agy acp`

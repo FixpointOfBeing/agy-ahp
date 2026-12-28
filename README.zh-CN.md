@@ -94,7 +94,7 @@ agy-ahp --quiet
 | `--host <addr>` | `127.0.0.1` | TCP 监听地址 |
 | `--port <port>` | `18765` | TCP 监听端口（传 `0` 自动分配空闲端口） |
 | `--path <path>` | `/ahp` | WebSocket 路径 |
-| `--token <token>` | *（无）* | 可选访问令牌（支持 `Authorization: Bearer <token>` 或 `?token=<token>`，常量时间比对） |
+| `--token <token>` | *（无）* | 可选访问令牌（支持 `Authorization: Bearer <token>`、`?token=<token>` 或 VS Code 的 `?tkn=<token>`，常量时间比对） |
 | `--allow-dir <path>` | *（启动时 cwd）* | 允许 `resource*` 接口只读浏览的工作区根目录（可重复；基于 `realpath` 防符号链接逃逸） |
 | `--allow-origin <url>` | `vscode-file://vscode-app` | 额外允许连接的 WebSocket `Origin` 白名单（可重复；默认放行 VS Code Agents Window 的 `vscode-file://vscode-app` 与无 `Origin` 原生客户端） |
 | `--acp-cmd <cmd>` | `agy` | 外部 ACP v1 可执行命令 |

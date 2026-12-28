@@ -83,6 +83,33 @@ async test "with_ws_client authenticates and streams custom AhpHost turn over lo
       }
       assert_true(rejected)
 
+      // 错误的 `?tkn=` 令牌被 401 拒绝
+      let bad_tkn_rejected : Bool = try {
+        let ws = @websocket.connect("ws://127.0.0.1:\{port}/ahp?tkn=wrong")
+        ws.close()
+        false
+      } catch {
+        @websocket.HandshakeRejected(_, resp) => resp.code == 401
+        _ => false
+      }
+      assert_true(bad_tkn_rejected)
+
+      // VS Code 使用的 `?tkn=` 查询参数可正常通过鉴权
+      let ws_tkn = @websocket.connect(
+        "ws://127.0.0.1:\{port}/ahp?tkn=ws-secret",
+      )
+      defer ws_tkn.close()
+      let ep_tkn = @ahp_ws.endpoint_from_websocket(ws_tkn, timeout_ms=Some(2000))
+      let client_tkn = @ahp_client.AhpClient::from_endpoint(ep_tkn)
+      @async.with_task_group(async fn(group) {
+        group.spawn_bg(no_wait=true, async fn() { client_tkn.run() })
+        client_tkn.ping()
+        ws_tkn.send_close() catch {
+          _ => ()
+        }
+        group.return_immediately(())
+      })
+
       // 使用 with_ws_client 自动附带 Bearer 令牌并流式完成一轮对话
       let actions : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
         kind=Unbounded,
