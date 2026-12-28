@@ -39,8 +39,10 @@ jobs:
           irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
           echo "$env:USERPROFILE\.moon\bin" >> $env:GITHUB_PATH
 
-      - name: Check MoonBit version
-        run: moon version --all
+      - name: Check MoonBit version & update registry
+        run: |
+          moon version --all
+          moon update
 
       - name: Type-check with warnings denied
         run: moon check --deny-warn

@@ -58,6 +58,7 @@ jobs:
       - name: Check & Test
         run: |
           moon version --all
+          moon update
           moon check --deny-warn
           moon test
 
