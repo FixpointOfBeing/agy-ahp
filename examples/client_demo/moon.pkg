@@ -1,0 +1,13 @@
+// Runnable end-to-end demo pairing AhpHost + AhpServer with AhpClient over loopback WebSocket.
+
+import {
+  "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/ahp_host",
+  "fixpointofbeing/agy-ahp/ahp_ws",
+  "moonbitlang/async",
+  "moonbitlang/async/aqueue",
+}
+
+supported_targets = "+native"
+
+pkgtype(kind: "executable")
