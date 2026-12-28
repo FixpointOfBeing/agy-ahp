@@ -27,7 +27,7 @@ fn print_usage() -> Unit {
   println("  --path <path>         WebSocket path (default: /ahp)")
   println("  --token <token>       Optional Bearer / ?token= auth token")
   println("  --allow-dir <path>    Allowed workspace root for resource* APIs (repeatable; default: cwd)")
-  println("  --allow-origin <url>  Allowed browser WebSocket Origin (repeatable; default: none)")
+  println("  --allow-origin <url>  Extra allowed WebSocket Origin (repeatable; default allows vscode-file://vscode-app)")
   println("  --acp-cmd <cmd>       ACP v1 executable (default: agy)")
   println("  --acp-arg <arg>       ACP v1 arg (repeatable; default: acp when --acp-cmd is default)")
   println("  --auth-method <id>    ACP authenticate methodId (default: first advertised)")
@@ -73,7 +73,7 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
   let mut port = @ahp_ws.default_port
   let mut ws_path = @ahp_ws.default_ws_path
   let mut auth_token : String? = None
-  let allowed_origins : Array[String] = []
+  let allowed_origins : Array[String] = [@ahp_ws.default_vscode_origin]
   let allowed_dirs : Array[String] = []
   let mut verbose = false
   let mut quiet = false

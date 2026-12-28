@@ -96,7 +96,7 @@ agy-ahp --quiet
 | `--path <path>` | `/ahp` | WebSocket endpoint path |
 | `--token <token>` | *(none)* | Optional auth token (`Authorization: Bearer <token>` or `?token=<token>`, constant-time check) |
 | `--allow-dir <path>` | *(current working dir)* | Repeatable workspace root allowed for `resource*` APIs (symlink-safe `realpath` check) |
-| `--allow-origin <url>` | *(none)* | Repeatable browser WebSocket `Origin` allowlist (native VS Code Desktop omits `Origin`) |
+| `--allow-origin <url>` | `vscode-file://vscode-app` | Repeatable extra WebSocket `Origin` allowlist (VS Code Agents Window's Electron origin and originless native clients are allowed by default) |
 | `--acp-cmd <cmd>` | `agy` | ACP v1 agent executable |
 | `--acp-arg <arg>` | `acp` *(when `--acp-cmd` is default)* | Repeatable argument passed to the ACP executable |
 | `--auth-method <id>` | *(first advertised)* | Explicit ACP `authenticate` `methodId` |
@@ -111,7 +111,7 @@ agy-ahp --quiet
 
 - **Loopback-only by default**: Listens on `127.0.0.1:18765`. If binding to a non-loopback address or sharing the host, always set `--token` and prefer `Authorization: Bearer <token>` over `?token=` (query strings may appear in proxy logs).
 - **Workspace confinement**: `resourceResolve`, `resourceList`, and `resourceRead` resolve symlinks via `realpath` and reject any path outside the configured `--allow-dir` roots (default: the server's startup working directory) with `-32009 PermissionDenied`. Untrusted clients cannot expand allowed roots via `createSession.workingDirectories`.
-- **Cross-Site WebSocket Hijacking (CSWSH) defense**: Any WebSocket handshake carrying an `Origin` header not listed in `--allow-origin` is rejected with `403 Forbidden`, blocking arbitrary browser tabs from driving the local bridge while keeping native VS Code Desktop clients (which omit `Origin`) working out of the box.
+- **Cross-Site WebSocket Hijacking (CSWSH) defense**: Any WebSocket handshake carrying an `Origin` header outside the allowlist is rejected with `403 Forbidden` (and logged), blocking arbitrary browser tabs (`http://` / `https://` / `null`) from driving the local bridge while allowing VS Code Agents Window (`vscode-file://vscode-app`) and originless native/CLI clients out of the box.
 - **No accidental prompt/secret logging**: Raw JSON-RPC frame wire-tapping is disabled by default; pass `--verbose` only when actively debugging wire traffic.
 
 ### 2. Configure VS Code

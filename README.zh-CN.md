@@ -96,7 +96,7 @@ agy-ahp --quiet
 | `--path <path>` | `/ahp` | WebSocket 路径 |
 | `--token <token>` | *（无）* | 可选访问令牌（支持 `Authorization: Bearer <token>` 或 `?token=<token>`，常量时间比对） |
 | `--allow-dir <path>` | *（启动时 cwd）* | 允许 `resource*` 接口只读浏览的工作区根目录（可重复；基于 `realpath` 防符号链接逃逸） |
-| `--allow-origin <url>` | *（无）* | 允许连接的浏览器 WebSocket `Origin` 白名单（可重复；VS Code 桌面端不带 `Origin`） |
+| `--allow-origin <url>` | `vscode-file://vscode-app` | 额外允许连接的 WebSocket `Origin` 白名单（可重复；默认放行 VS Code Agents Window 的 `vscode-file://vscode-app` 与无 `Origin` 原生客户端） |
 | `--acp-cmd <cmd>` | `agy` | 外部 ACP v1 可执行命令 |
 | `--acp-arg <arg>` | `acp` *（仅默认命令时）* | 传递给 ACP 命令的参数（可重复多次） |
 | `--auth-method <id>` | *（首个声明方式）* | 显式指定 ACP `authenticate` 的 `methodId` |
@@ -111,7 +111,7 @@ agy-ahp --quiet
 
 - **默认仅监听回环地址**：默认绑定 `127.0.0.1:18765`；若需跨机或经代理暴露，请务必配置 `--token` 并优先使用 `Authorization: Bearer <token>` 请求头（避免 `?token=` 进入代理访问日志）。
 - **工作区路径收敛**：`resourceResolve` / `resourceList` / `resourceRead` 均先通过 `realpath` 解析真实路径并校验是否位于 `--allow-dir` 允许根目录内（默认仅限启动时的当前工作目录），越界或符号链接逃逸直接返回 `-32009 PermissionDenied`，且客户端无法通过 `createSession.workingDirectories` 扩大读取范围。
-- **跨站 WebSocket 劫持（CSWSH）防护**：凡携带 `Origin` 请求头且不在 `--allow-origin` 白名单中的握手请求均返回 `403 Forbidden`，阻止本机任意浏览器网页私连驱动 Agent；VS Code 桌面端原生客户端不带 `Origin`，开箱直连不受影响。
+- **跨站 WebSocket 劫持（CSWSH）防护**：凡携带 `Origin` 请求头且不在白名单中的握手请求均返回 `403 Forbidden`（并记录拒绝日志），阻止本机任意浏览器网页（`http://` / `https://` / `null`）私连驱动 Agent；默认放行 VS Code Agents Window 桌面渲染进程（`vscode-file://vscode-app`）以及不带 `Origin` 的原生/CLI 客户端。
 - **默认关闭原文抓包**：默认仅输出连接/会话生命周期日志，不会把 Prompt、工具参数或输出打印到终端，需要排查协议报文时再显式传入 `--verbose`。
 
 ### 2. 配置 VS Code

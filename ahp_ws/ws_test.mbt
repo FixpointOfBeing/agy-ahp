@@ -30,10 +30,11 @@ async fn with_ephemeral_ws_server(
 }
 
 ///|
-test "ServerConfig::default uses Anki-safe port 18765" {
+test "ServerConfig::default uses Anki-safe port 18765 and allows VS Code desktop origin" {
   let cfg = @ahp_ws.ServerConfig::default()
   assert_eq(cfg.port, 18765)
   assert_eq(cfg.ws_path, "/ahp")
+  assert_eq(cfg.allowed_origins, [@ahp_ws.default_vscode_origin])
 }
 
 ///|
@@ -133,13 +134,15 @@ async test "with_ws_client authenticates and streams custom AhpHost turn over lo
 }
 
 ///|
-async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows whitelisted Origin" {
+async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows VS Code and whitelisted Origins" {
   let host = @ahp_host.AhpHost::new_mock(mock_chunk_delay_ms=0)
+  let logs : Array[String] = []
   with_ephemeral_ws_server(
     host,
-    allowed_origins=["https://trusted.local"],
+    allowed_origins=[@ahp_ws.default_vscode_origin, "https://trusted.local"],
+    on_log=line => logs.push(line),
     async fn(port) {
-      // 未在白名单的网页 Origin 必须被 403 拒绝（防御 CSWSH）
+      // 未在白名单的网页 Origin 必须被 403 拒绝（防御 CSWSH）并记录日志
       let evil_rejected : Bool = try {
         let ws = @websocket.connect(
           "ws://127.0.0.1:\{port}/ahp",
@@ -153,7 +156,27 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
       }
       assert_true(evil_rejected)
 
-      // 白名单内的 Origin 正常通过
+      // VS Code Agents Window（Electron 渲染进程）默认 Origin 正常通过
+      let ws_vscode = @websocket.connect(
+        "ws://127.0.0.1:\{port}/ahp",
+        headers={ "origin": @ahp_ws.default_vscode_origin },
+      )
+      defer ws_vscode.close()
+      let ep_vscode = @ahp_ws.endpoint_from_websocket(
+        ws_vscode,
+        timeout_ms=Some(2000),
+      )
+      let client_vscode = @ahp_client.AhpClient::from_endpoint(ep_vscode)
+      @async.with_task_group(async fn(group) {
+        group.spawn_bg(no_wait=true, async fn() { client_vscode.run() })
+        client_vscode.ping()
+        ws_vscode.send_close() catch {
+          _ => ()
+        }
+        group.return_immediately(())
+      })
+
+      // 显式白名单内的 Origin 正常通过
       let ws_ok = @websocket.connect(
         "ws://127.0.0.1:\{port}/ahp",
         headers={ "origin": "https://trusted.local" },
@@ -170,5 +193,10 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
         group.return_immediately(())
       })
     },
+  )
+  assert_true(
+    logs
+    .iter()
+    .any(l => l.contains("rejected 403 forbidden origin: https://evil.example.com")),
   )
 }

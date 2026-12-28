@@ -16,6 +16,8 @@ pub async fn connect_client(String, client_id? : String, auth_token? : String, o
 
 pub let default_port : Int32
 
+pub let default_vscode_origin : String
+
 pub let default_ws_path : String
 
 pub fn endpoint_from_websocket(@websocket.Conn, on_recv? : (String) -> Unit, on_send? : (String) -> Unit, timeout_ms? : Int32?) -> @rpc.Endpoint

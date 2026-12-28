@@ -8,8 +8,12 @@ pub let default_port : Int = 18765
 pub let default_ws_path : String = "/ahp"
 
 ///|
+/// VS Code Agents Window（Electron 渲染进程直连 WebSocket）默认携带的 Origin。
+pub let default_vscode_origin : String = "vscode-file://vscode-app"
+
+///|
 /// AHP HTTP/WebSocket 监听配置。
-/// - `allowed_origins`：允许发起浏览器 WebSocket 握手的 `Origin` 白名单；默认空数组（拒绝任意网页 CSWSH，仅放行无 `Origin` 头的桌面/原生客户端）。
+/// - `allowed_origins`：允许发起 WebSocket 握手的 `Origin` 白名单；默认仅放行 VS Code 桌面端 `vscode-file://vscode-app` 以及不带 `Origin` 的原生/CLI 客户端，拒绝任意浏览器网页 CSWSH。
 /// - `wire_tap`：是否将原始 JSON-RPC 收发帧打印到 `on_log`（默认关闭，防止敏感 prompt/工具输出写入终端日志）。
 pub(all) struct ServerConfig {
   host : String
@@ -22,14 +26,14 @@ pub(all) struct ServerConfig {
 }
 
 ///|
-/// 返回默认监听配置（`127.0.0.1:18765`，路径 `/ahp`，拒绝未列白名单的浏览器 Origin，默认关闭 wire-tap）。
+/// 返回默认监听配置（`127.0.0.1:18765`，路径 `/ahp`，默认允许 `vscode-file://vscode-app`、拒绝未列白名单的浏览器 Origin，默认关闭 wire-tap）。
 pub fn ServerConfig::default(on_log? : (String) -> Unit) -> ServerConfig {
   ServerConfig::{
     host: "127.0.0.1",
     port: default_port,
     ws_path: default_ws_path,
     auth_token: None,
-    allowed_origins: [],
+    allowed_origins: [default_vscode_origin],
     wire_tap: false,
     on_log,
   }
@@ -77,8 +81,8 @@ fn constant_time_eq(a : String, b : String) -> Bool {
 
 ///|
 /// 校验浏览器 `Origin` 头以防御跨站 WebSocket 劫持（CSWSH）：
-/// - 未携带 `Origin`（如 VS Code 桌面端、CLI 与原生 SDK 客户端）默认放行；
-/// - 浏览器网页发起的握手必带 `Origin`，仅当精确命中 `allowed_origins` 时放行。
+/// - 未携带 `Origin`（如 CLI 与原生 SDK 客户端）默认放行；
+/// - 携带 `Origin`（如 VS Code Agents Window 的 `vscode-file://vscode-app` 或浏览器网页）仅当精确命中 `allowed_origins` 时放行。
 fn is_origin_allowed(
   req : @http.Request,
   allowed_origins : Array[String],
@@ -189,10 +193,15 @@ async fn AhpServer::handle_ws_upgrade(
   conn : @http.ServerConnection,
 ) -> Unit {
   if !is_origin_allowed(req, self.config.allowed_origins) {
+    let origin = req.headers
+      .get(@http.CaseInsensitiveString("origin"))
+      .unwrap_or("<none>")
+    self.log("[ws] rejected 403 forbidden origin: \{origin}")
     send_text_response(conn, 403, "Forbidden", "forbidden origin\n")
     return
   }
   if !is_authorized(req, query, self.config.auth_token) {
+    self.log("[ws] rejected 401 unauthorized")
     send_text_response(conn, 401, "Unauthorized", "unauthorized\n")
     return
   }
@@ -242,6 +251,7 @@ async fn AhpServer::handle_http(
   } else if path == self.config.ws_path {
     self.handle_ws_upgrade(req, query, conn)
   } else {
+    self.log("[http] 404 not found: \{path}")
     send_text_response(conn, 404, "Not Found", "not found\n")
   }
 }
