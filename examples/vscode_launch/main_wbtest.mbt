@@ -60,6 +60,7 @@ test "build_vscode_command includes agents window and user-data-dir flags" {
   )
   assert_true(bin.length() > 0)
   assert_true(args.contains("--agents"))
+  assert_true(args.contains("--skip-sessions-welcome"))
   assert_true(args.contains("--new-window"))
   assert_true(args.contains("--user-data-dir"))
   assert_true(args.contains("demo-profile"))

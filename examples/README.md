@@ -30,7 +30,7 @@ moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py --pr
 
 ## 4. One-Command VS Code Agents Window Launcher (`examples/vscode_launch`)
 
-Starts `agy-ahp` in-process, creates an isolated VS Code `--user-data-dir` profile with `chat.remoteAgentHosts` preconfigured and `"chat.useAgentSkills": false` (preventing the 30–90s first-session stall caused by VS Code bundling large local skill directories under `$HOME`), and opens **VS Code Agents Window** directly on a target workspace:
+Starts `agy-ahp` in-process, creates an isolated VS Code `--user-data-dir` profile with `chat.remoteAgentHosts` preconfigured and `"chat.useAgentSkills": false` (preventing the 30–90s first-session stall caused by VS Code bundling large local skill directories under `$HOME`), and opens **VS Code Agents Window** with `--skip-sessions-welcome` (bypassing the first-run Copilot sign-in modal) directly on a target workspace:
 
 ```bash
 # Real Google Antigravity (`agy acp`) + VS Code Agents Window on a workspace

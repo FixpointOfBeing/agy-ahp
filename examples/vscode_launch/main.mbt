@@ -327,6 +327,8 @@ async fn write_vscode_profile_settings(
 }
 
 ///|
+/// 构造拉起 VS Code Agents Window 的跨平台命令。
+/// 默认附带 `--skip-sessions-welcome`，在全新隔离 `--user-data-dir` 下直接跳过首次 Copilot/GitHub 登录弹窗。
 #cfg(platform="windows")
 fn build_vscode_command(
   code_cmd : String,
@@ -334,7 +336,8 @@ fn build_vscode_command(
   workspace : String,
 ) -> (String, Array[String]) {
   let vscode_args : Array[String] = [
-    "--agents", "--new-window", "--user-data-dir", profile_dir, workspace,
+    "--agents", "--skip-sessions-welcome", "--new-window", "--user-data-dir",
+    profile_dir, workspace,
   ]
   if code_cmd == "code" ||
     code_cmd.has_suffix(".cmd") ||
@@ -358,7 +361,10 @@ fn build_vscode_command(
 ) -> (String, Array[String]) {
   (
     code_cmd,
-    ["--agents", "--new-window", "--user-data-dir", profile_dir, workspace],
+    [
+      "--agents", "--skip-sessions-welcome", "--new-window", "--user-data-dir",
+      profile_dir, workspace,
+    ],
   )
 }
 
@@ -457,7 +463,7 @@ async fn launch_vscode(
         raise err
       }
       write_stderr(
-        "[warn] failed to launch VS Code (\{bin}): \{err}\n  Please launch manually: \{code_cmd} --agents --new-window --user-data-dir \"\{profile_dir}\" \"\{workspace}\"\n",
+        "[warn] failed to launch VS Code (\{bin}): \{err}\n  Please launch manually: \{code_cmd} --agents --skip-sessions-welcome --new-window --user-data-dir \"\{profile_dir}\" \"\{workspace}\"\n",
       )
       return
     }
@@ -519,7 +525,7 @@ async fn serve_and_launch(
 
   if opts.no_launch {
     println(
-      "  Manual launch : \{opts.code_cmd} --agents --new-window --user-data-dir \"\{profile_dir}\" \"\{workspace}\"",
+      "  Manual launch : \{opts.code_cmd} --agents --skip-sessions-welcome --new-window --user-data-dir \"\{profile_dir}\" \"\{workspace}\"",
     )
   }
 
