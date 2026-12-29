@@ -72,19 +72,26 @@ pub async fn AcpClient::spawn(
 }
 
 ///|
-/// 关闭底层管道并终止子进程（幂等）。
-pub fn AcpClient::close(self : AcpClient) -> Unit {
+/// 温和终止子进程（关闭 `stdin` 并取消子进程句柄），不强行关闭仍在被异步读循环持有的 `stdout`/`stderr` 管道，
+/// 避免在 `with_task_group` 尚未取消读任务前关闭管道触发 Windows IOCP 死锁。
+pub fn AcpClient::terminate_process(self : AcpClient) -> Unit {
   if self.stdin_writer is Some(w) {
     w.close()
   }
+  if self.process is Some(proc) {
+    proc.cancel()
+  }
+}
+
+///|
+/// 关闭底层管道并终止子进程（幂等；须在 `with_task_group` 外层调用以确保读循环已退出）。
+pub fn AcpClient::close(self : AcpClient) -> Unit {
+  self.terminate_process()
   if self.stdout_reader is Some(r) {
     r.close()
   }
   if self.stderr_reader is Some(r) {
     r.close()
-  }
-  if self.process is Some(proc) {
-    proc.cancel()
   }
 }
 

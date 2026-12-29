@@ -131,7 +131,9 @@ async fn AcpBridge::ensure_shared_acp(
     self.args,
     on_stderr=line => self.log("[acp stderr] \{line.trim()}"),
   )
-  errdefer client.close()
+  // 失败时仅终止子进程并关闭 stdin，让 `group` 内的 stdout/stderr 读循环自然收到 EOF 退出，
+  // 避免在 `with_task_group` 内提前关闭读管道导致 Windows IOCP 死锁。
+  errdefer client.terminate_process()
 
   self.shared_acp_gen += 1
   let my_gen = self.shared_acp_gen
@@ -192,7 +194,6 @@ async fn AcpBridge::prewarm(
         if @async.is_being_cancelled() {
           raise err
         }
-        self.close_all()
         raise AcpStartupError(format_bridge_error(err))
       }
     }

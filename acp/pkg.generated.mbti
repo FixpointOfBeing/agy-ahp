@@ -38,6 +38,7 @@ pub async fn AcpClient::set_config_option(Self, String, String, String, timeout_
 pub async fn AcpClient::set_mode(Self, String, String, timeout_ms? : Int32) -> Unit
 pub async fn AcpClient::set_model(Self, String, String, timeout_ms? : Int32) -> Unit
 pub async fn AcpClient::spawn(@async.TaskGroup[Unit], String, Array[String], cwd? : StringView, on_stderr? : (String) -> Unit) -> Self
+pub fn AcpClient::terminate_process(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct AgentInfo {

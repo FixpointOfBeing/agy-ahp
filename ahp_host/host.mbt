@@ -194,14 +194,16 @@ pub async fn AhpHost::with_background_group(
     body()
     return
   }
+  // `defer` 必须放在 `with_task_group` 外层：先等待后台任务组取消并退出读循环，再关闭底层子进程管道，
+  // 避免在 Windows IOCP 下提前关闭管道导致测试或退出时死锁。
+  defer {
+    if self.hooks.on_background_stop is Some(stop_fn) {
+      stop_fn()
+    }
+    self.bg_group = None
+  }
   @async.with_task_group(async fn(group) {
     self.bg_group = Some(group)
-    defer {
-      if self.hooks.on_background_stop is Some(stop_fn) {
-        stop_fn()
-      }
-      self.bg_group = None
-    }
     if auto_start && self.hooks.on_background_start is Some(start_fn) {
       group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
         start_fn(group, self)
