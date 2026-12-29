@@ -33,6 +33,12 @@ test "build_vscode_settings_json disables skills by default and preserves existi
   guard settings is Object(map) else { fail("expected JSON object") }
   assert_eq(map.get("editor.fontSize"), Some(Json::number(14.0)))
   assert_eq(map.get("chat.useAgentSkills"), Some(Json::boolean(false)))
+  guard map.get("chat.agentSkillsLocations") is Some(Object(locs)) else {
+    fail("expected chat.agentSkillsLocations object")
+  }
+  assert_eq(locs.get("~/.copilot/skills"), Some(Json::boolean(false)))
+  assert_eq(locs.get("~/.agents/skills"), Some(Json::boolean(false)))
+  assert_eq(locs.get("~/.claude/skills"), Some(Json::boolean(false)))
   guard map.get("chat.remoteAgentHosts") is Some(Array(hosts)) else {
     fail("expected chat.remoteAgentHosts array")
   }

@@ -249,11 +249,11 @@ fn parse_launch_args(args : Array[String]) -> LaunchOptions raise Failure {
 ///|
 /// 生成写入隔离 profile `User/settings.json` 的配置对象。
 ///
-/// 为什么默认写入 `"chat.useAgentSkills": false`：
-/// VS Code Agents Window 在首次发出 `createSession` 前会扫描 `$HOME` 下的
-/// `~/.copilot/skills`、`~/.agents/skills`、`~/.claude/skills`（即使指定了独立的 `--user-data-dir`）
-/// 并把所有启用 Skill 目录里的每个文件逐个算哈希打包；当存在大型本地 Skill 时会卡顿 30~90 秒。
-/// 关闭 VS Code 侧打包不会影响 `agy acp` 自身在后端加载的原生技能。
+/// 为什么默认同时写入 `"chat.useAgentSkills": false` 与 `"chat.agentSkillsLocations"`：
+/// 在 VS Code 1.150+ 中，仅设置 `chat.useAgentSkills: false` 只会阻止 `findAgentSkills()` 与 `/` 补全，
+/// Customizations 模块仍会按 `chat.agentSkillsLocations` 默认值去扫描 `$HOME` 下的
+/// `~/.copilot/skills`、`~/.agents/skills`、`~/.claude/skills`（即使指定了独立 `--user-data-dir`）。
+/// 将三者一并显式设为 `false` 才能彻底跳过扫描与打包（不影响 `agy acp` 自身加载的原生技能）。
 fn build_vscode_settings_json(
   existing : Json?,
   address~ : String,
@@ -277,6 +277,15 @@ fn build_vscode_settings_json(
 
   if disable_skills {
     root["chat.useAgentSkills"] = Json::boolean(false)
+    let locations : Map[String, Json] = match
+      root.get("chat.agentSkillsLocations") {
+      Some(Object(existing_locs)) => existing_locs.copy()
+      _ => {}
+    }
+    locations["~/.copilot/skills"] = Json::boolean(false)
+    locations["~/.agents/skills"] = Json::boolean(false)
+    locations["~/.claude/skills"] = Json::boolean(false)
+    root["chat.agentSkillsLocations"] = Json::object(locations)
   }
 
   Json::object(root)
@@ -511,7 +520,7 @@ async fn serve_and_launch(
     "ACP bridge (\{opts.acp_cmd} \{opts.acp_args.join(" ")})"
   }
   let skills_note = if opts.disable_skills {
-    "disabled (chat.useAgentSkills=false, avoids first-session stall)"
+    "disabled (chat.useAgentSkills=false + ~/.copilot|agents|claude/skills=false)"
   } else {
     "enabled (--enable-skills)"
   }
