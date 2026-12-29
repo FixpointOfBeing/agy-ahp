@@ -93,7 +93,7 @@ moon build --release cmd/main
 
 ### 1. 启动服务
 
-默认监听 **`127.0.0.1:18765/ahp`**（避开 AnkiConnect 的 `8765` 端口），并在后台自动预热 `agy acp`：
+默认监听 **`127.0.0.1:18765/ahp`**，并在后台自动预热 `agy acp`：
 
 ```bash
 agy-ahp

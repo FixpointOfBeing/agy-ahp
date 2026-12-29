@@ -93,7 +93,7 @@ moon build --release cmd/main
 
 ### 1. Start the Bridge Server
 
-Default mode listens on **`127.0.0.1:18765/ahp`** (chosen to avoid colliding with AnkiConnect's port `8765`) and prewarms `agy acp` in the background:
+Default mode listens on **`127.0.0.1:18765/ahp`** and prewarms `agy acp` in the background:
 
 ```bash
 agy-ahp

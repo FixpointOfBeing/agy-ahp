@@ -30,7 +30,7 @@ async fn with_ephemeral_ws_server(
 }
 
 ///|
-test "ServerConfig::default uses Anki-safe port 18765 and allows VS Code desktop origin" {
+test "ServerConfig::default uses port 18765 and allows VS Code desktop origin" {
   let cfg = @ahp_ws.ServerConfig::default()
   assert_eq(cfg.port, 18765)
   assert_eq(cfg.ws_path, "/ahp")

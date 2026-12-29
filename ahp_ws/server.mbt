@@ -1,5 +1,5 @@
 ///|
-/// 服务端侧 HTTP `/healthz` 与 WebSocket `/ahp` 传输宿主（默认端口 `18765`，避开 AnkiConnect 的 `8765`）。
+/// 服务端侧 HTTP `/healthz` 与 WebSocket `/ahp` 传输宿主（默认端口 `18765`）。
 
 ///|
 pub let default_port : Int = 18765
