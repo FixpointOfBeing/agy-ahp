@@ -158,6 +158,7 @@ async fn AhpHost::handle_create_session(
     working_directories,
     turns: [],
     active_turn: None,
+    config_values: None,
   }
   let chat_record = ChatRecord::{
     resource: chat_resource,
@@ -176,17 +177,25 @@ async fn AhpHost::handle_create_session(
     )
   }
 
+  let initial_config = self.merge_initial_session_config(client_config)
+  if initial_config is Object(cfg_map) && cfg_map.length() > 0 {
+    chat_record.state = @ahp.ChatState::{
+      ..chat_record.state,
+      config_values: Some(initial_config),
+    }
+  }
+
   let session_state = @ahp.SessionState::{
     provider: agent.provider,
     title: agent.display_name,
     status: @ahp.status_idle,
     lifecycle: @ahp.SessionLifecycle::Ready,
     active_clients,
-    chats: [chat_state.to_summary()],
+    chats: [chat_record.state.to_summary()],
     default_chat: chat_resource,
     working_directories,
     config_schema: self.session_config_schema,
-    config_values: self.merge_initial_session_config(client_config),
+    config_values: initial_config,
   }
   let session_record = SessionRecord::{
     resource,

@@ -351,6 +351,10 @@ pub fn ChatState::from_json(json : Json) -> ChatState raise AhpDecodeError {
     Some(Null) | None => None
     Some(raw) => Some(ActiveTurn::from_json(raw))
   }
+  let config_values : Json? = match obj.get("config") {
+    Some(Object(cfg)) => cfg.get("values")
+    _ => None
+  }
   ChatState::{
     resource: req_str(obj, "resource", "ChatState"),
     title: json_str(obj, "title").unwrap_or("Chat"),
@@ -359,6 +363,7 @@ pub fn ChatState::from_json(json : Json) -> ChatState raise AhpDecodeError {
     working_directories: opt_str_list(obj, "workingDirectories"),
     turns,
     active_turn,
+    config_values,
   }
 }
 

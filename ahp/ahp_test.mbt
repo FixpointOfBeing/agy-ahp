@@ -174,6 +174,7 @@ test "ChatState and ActionEnvelope serialize to AHP wire JSON" {
     working_directories: None,
     turns: [],
     active_turn: Some(active),
+    config_values: None,
   }
   guard chat.to_json() is Object(chat_obj) else { abort("expected object") }
   assert_eq(chat_obj.get("resource"), Some(Json::string("ahp-chat:/c1")))
@@ -326,6 +327,9 @@ test "ChatState, ToolCallPart, ActionEnvelope, and Resource types round-trip" {
     working_directories: None,
     turns: [turn],
     active_turn: None,
+    config_values: Some(
+      Json::object({ "thought_level": Json::string("high") }),
+    ),
   }
   assert_eq(@ahp.ChatState::from_json(chat.to_json()), chat)
 

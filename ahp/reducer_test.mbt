@@ -8,6 +8,7 @@ fn sample_chat_state() -> @ahp.ChatState {
     working_directories: None,
     turns: [],
     active_turn: None,
+    config_values: None,
   }
 }
 
@@ -312,4 +313,44 @@ test "reduce_chat chat/isReadChanged preserves InProgress activity bit" {
     }),
   )
   assert_eq(s1.status, @ahp.status_in_progress | @ahp.status_is_read)
+}
+
+///|
+test "reduce_chat chat/configChanged merges and replaces config values" {
+  assert_true(@ahp.is_client_dispatchable("chat/configChanged"))
+  let s1 = @ahp.reduce_chat(
+    sample_chat_state(),
+    @ahp.action_chat_config_changed(
+      Json::object({
+        "mode": Json::string("chat"),
+        "thought_level": Json::string("high"),
+      }),
+    ),
+  )
+  let s2 = @ahp.reduce_chat(
+    s1,
+    @ahp.action_chat_config_changed(
+      Json::object({ "thought_level": Json::string("low") }),
+    ),
+  )
+  assert_eq(
+    s2.config_values,
+    Some(
+      Json::object({
+        "mode": Json::string("chat"),
+        "thought_level": Json::string("low"),
+      }),
+    ),
+  )
+  let s3 = @ahp.reduce_chat(
+    s2,
+    @ahp.action_chat_config_changed(
+      Json::object({ "thought_level": Json::string("medium") }),
+      replace=true,
+    ),
+  )
+  assert_eq(
+    s3.config_values,
+    Some(Json::object({ "thought_level": Json::string("medium") })),
+  )
 }

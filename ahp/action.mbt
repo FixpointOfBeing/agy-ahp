@@ -335,6 +335,22 @@ pub fn action_session_is_archived_changed(is_archived : Bool) -> Json {
 }
 
 ///|
+/// 客户端动作构造器：更新对话级配置项（`chat/configChanged`，支持会话中途切换 Thinking Level / Mode）。
+pub fn action_chat_config_changed(
+  config : Json,
+  replace~ : Bool = false,
+) -> Json {
+  let obj : Map[String, Json] = {
+    "type": Json::string("chat/configChanged"),
+    "config": config,
+  }
+  if replace {
+    obj["replace"] = Json::boolean(true)
+  }
+  Json::object(obj)
+}
+
+///|
 /// 客户端动作构造器：更新对话已读标志（`chat/isReadChanged`）。
 pub fn action_chat_is_read_changed(is_read : Bool) -> Json {
   Json::object({
@@ -357,7 +373,8 @@ pub fn is_client_dispatchable(action_type : String) -> Bool {
     | "chat/turnCancelled"
     | "chat/toolCallConfirmed"
     | "chat/draftChanged"
-    | "chat/isReadChanged" => true
+    | "chat/isReadChanged"
+    | "chat/configChanged" => true
     _ => false
   }
 }

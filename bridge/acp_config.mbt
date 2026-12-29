@@ -86,6 +86,7 @@ fn build_enum_property(
     ("enum", Json::array(values)),
     ("enumLabels", Json::array(labels)),
     ("sessionMutable", Json::boolean(true)),
+    ("chatMutable", Json::boolean(true)),
   ])
   if default_value is Some(def) && def.length() > 0 {
     prop["default"] = Json::string(def)

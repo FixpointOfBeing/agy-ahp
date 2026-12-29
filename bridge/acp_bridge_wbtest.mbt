@@ -579,6 +579,11 @@ async test "ACP bridge exposes non-model configOptions and forwards session/conf
         abort("expected schema.properties and values")
       }
       assert_true(props.contains("mode"))
+      guard props.get("mode") is Some(Object(mode_prop)) else {
+        abort("expected mode schema object")
+      }
+      assert_eq(mode_prop.get("sessionMutable"), Some(Json::boolean(true)))
+      assert_eq(mode_prop.get("chatMutable"), Some(Json::boolean(true)))
       assert_eq(vals.get("mode"), Some(Json::string("ask")))
 
       let chat_uri = h.setup_bound_chat(
@@ -602,6 +607,15 @@ async test "ACP bridge exposes non-model configOptions and forwards session/conf
       )
       assert_eq(synced.get(), "config:mode=plan")
       assert_eq(received_updates, [("mode", "plan")])
+
+      let _ = h.ahp_client.dispatch(
+        chat_uri,
+        @ahp.action_chat_config_changed(
+          Json::object({ "mode": Json::string("ask") }),
+        ),
+      )
+      assert_eq(synced.get(), "config:mode=ask")
+      assert_eq(received_updates, [("mode", "plan"), ("mode", "ask")])
 
       let legacy_res = @acp.NewSessionResult::{
         session_id: "acp-legacy",

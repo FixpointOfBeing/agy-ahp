@@ -379,6 +379,29 @@ fn reduce_chat_is_read(state : ChatState, obj : Map[String, Json]) -> ChatState 
 }
 
 ///|
+fn reduce_chat_config_changed(
+  state : ChatState,
+  obj : Map[String, Json],
+) -> ChatState {
+  guard obj.get("config") is Some(Object(patch)) else { return state }
+  let replace = json_bool(obj, "replace").unwrap_or(false)
+  let merged : Map[String, Json] = Map([])
+  if !replace && state.config_values is Some(Object(existing)) {
+    for k, v in existing {
+      merged[k] = v
+    }
+  }
+  for k, v in patch {
+    merged[k] = v
+  }
+  ChatState::{
+    ..state,
+    turns: state.turns.copy(),
+    config_values: Some(Json::object(merged)),
+  }
+}
+
+///|
 /// 对话频道纯 Reducer（`ahp-chat:`）。
 pub fn reduce_chat(state : ChatState, action : Json) -> ChatState {
   guard action is Object(obj) else { return state }
@@ -398,6 +421,7 @@ pub fn reduce_chat(state : ChatState, action : Json) -> ChatState {
       reduce_chat_turn_end(state, obj, TurnState::Cancelled)
     "chat/error" => reduce_chat_turn_end(state, obj, TurnState::Error)
     "chat/isReadChanged" => reduce_chat_is_read(state, obj)
+    "chat/configChanged" => reduce_chat_config_changed(state, obj)
     _ => state
   }
 }

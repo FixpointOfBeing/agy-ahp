@@ -319,6 +319,10 @@ pub async fn AhpHost::notify_session_config_changed(
       @ahp.action_session_config_changed(config_patch),
     )
   }
+  self.apply_and_broadcast_action(
+    chat.resource,
+    @ahp.action_chat_config_changed(config_patch),
+  )
 }
 
 ///|

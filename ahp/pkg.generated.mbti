@@ -7,6 +7,8 @@ import {
 }
 
 // Values
+pub fn action_chat_config_changed(@json.Json, replace? : Bool) -> @json.Json
+
 pub fn action_chat_delta(String, String, String) -> @json.Json
 
 pub fn action_chat_error(String, Int64, String, String) -> @json.Json
@@ -184,6 +186,7 @@ pub(all) struct ChatState {
   working_directories : Array[String]?
   turns : Array[CompletedTurn]
   active_turn : ActiveTurn?
+  config_values : @json.Json?
 }
 pub fn ChatState::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn ChatState::to_json(Self) -> @json.Json

@@ -399,6 +399,13 @@ async fn AhpHost::handle_dispatch_action(
         self.apply_and_broadcast_action(channel, raw_action, origin~)
         self.sync_chat_summary(chat)
       }
+      "chat/configChanged" => {
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
+        if action_obj.get("config") is Some(Object(cfg_obj)) &&
+          self.hooks.on_session_config_changed is Some(cfg_hook) {
+          cfg_hook(chat.session_resource, chat.resource, cfg_obj)
+        }
+      }
       _ =>
         self.broadcast_action(
           channel,

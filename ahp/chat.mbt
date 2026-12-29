@@ -190,6 +190,7 @@ pub(all) struct ChatState {
   working_directories : Array[String]?
   turns : Array[CompletedTurn]
   active_turn : ActiveTurn?
+  config_values : Json?
 }
 
 ///|
@@ -218,6 +219,9 @@ pub fn ChatState::to_json(self : ChatState) -> Json {
   }
   if self.active_turn is Some(active) {
     obj["activeTurn"] = active.to_json()
+  }
+  if self.config_values is Some(values) {
+    obj["config"] = Json::object({ "values": values })
   }
   Json::object(obj)
 }
