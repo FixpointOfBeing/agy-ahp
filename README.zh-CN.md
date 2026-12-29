@@ -16,6 +16,38 @@
 - **通用 ACP → AHP 适配器 / 网关**：默认适配 `agy acp`，也可通过 `--acp-cmd` / `--acp-arg` 无缝桥接任意其他兼容 ACP v1 的 CLI 编程助手。
 - **MoonBit 生态首个 AHP 协议 SDK**：补齐官方 Rust / TypeScript / Go / Kotlin / Swift / .NET 之外的 MoonBit 客户端与服务端（`AhpHost`）开发套件。
 
+## 实机演示
+
+### 1. 真实 MoonBit 代码排障 + 交互式工具审批（`examples/vscode_launch` + `agy acp`）
+
+Antigravity 读取工作区源码后，在运行 `moon test` 前弹出 VS Code 原生工具权限审批卡片（`Allow` / `Deny`），定位并修复 `lib.mbt` 的越界 Bug 后跑通全部单测；同时通过 `SessionModelInfo.maxContextWindow` 点亮右下角 VS Code 原生 **`1M`** 上下文窗口指示器。
+
+![真实 MoonBit 代码排障与工具审批演示](docs/media/05-real-bugfix-demo.gif)
+
+[高清 MP4](docs/media/05-real-bugfix-demo.mp4) · [工具审批截图](docs/media/05-real-bugfix-approval.png) · [修复验收截图](docs/media/05-real-bugfix-done.png)
+
+### 2. 内置零 Token 命令 `/context` 与 `/quota`
+
+在对话中直接输入 `/context` 查看当前上下文窗口占用（`used / size` 进度条与累计 Token），或输入 `/quota`（别名 `/usage`）调用 `agy usage --json` 渲染周额度 / 5 小时剩余额度表格，全程不消耗模型 Token。
+
+![内置 /context 与 /quota 命令演示](docs/media/06-config-context-quota-demo.gif)
+
+[高清 MP4](docs/media/06-config-context-quota-demo.mp4) · [`/context` 截图](docs/media/06-slash-context.png) · [`/quota` 截图](docs/media/06-slash-quota.png)
+
+### 3. Google Antigravity 8 模型切换与工作区对话
+
+![Google Antigravity 模型列表与工作区对话演示](docs/media/04-agy-acp-demo.gif)
+
+[高清 MP4](docs/media/04-agy-acp-demo.mp4) · [模型选择器截图](docs/media/04-agy-acp-models.png) · [工作区对话截图](docs/media/04-agy-acp-chat.png)
+
+### 4. 自定义 MoonBit AHP Host + 交互式工具审批（`examples/custom_host`）
+
+基于 `@ahp_host.AhpHost` 用约 50 行 MoonBit 代码编写独立 Agent Host，直连 VS Code Agents Window 触发交互式审批。
+
+![自定义 MoonBit AHP Host 交互式工具审批演示](docs/media/03-custom-host-tool-approval.gif)
+
+[高清 MP4](docs/media/03-custom-host-tool-approval.mp4) · [审批弹窗截图](docs/media/03-custom-host-tool-approval.png) · [审批完成截图](docs/media/03-custom-host-approved.png)
+
 ## 架构与子包划分
 
 ```text
@@ -214,7 +246,7 @@ async fn run_client() -> Unit {
 
 ## 可运行示例
 
-完整示例说明见 [`examples/README.md`](examples/README.md)（无需安装 `agy` 即可直接复现）：
+完整示例说明见 [`examples/README.md`](examples/README.md)（前 3 个示例无需安装 `agy` 即可直接复现）：
 
 ```bash
 # 1. 自包含的回环 WebSocket 客户端 + 自定义 AhpHost 流式端到端示例
@@ -225,11 +257,23 @@ moon run examples/custom_host
 
 # 3. 使用独立伪 ACP 脚本验证完整 ACP v1 -> AHP 1.2.0 桥接链路
 moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py
+
+# 4. 一键启动桥接并拉起 VS Code Agents Window 连接指定工作区
+#    （自动使用隔离 --user-data-dir、跳过 Copilot 首次登录弹窗并禁用本地 skills 扫描）
+moon run examples/vscode_launch -- /path/to/workspace
 ```
+
+更多截图：[`client_demo` 终端运行截图](docs/media/01-client-demo.png) · [`fake_acp_agent.py` VS Code 联调截图](docs/media/02-fake-acp-agent-vscode.png)。
+
+### 内置零 Token 快捷命令
+
+连接 ACP 桥接后，可直接在 VS Code Agents Window 聊天框输入：
+- `/context`：查看当前模型、上下文窗口占用进度条（`used / size`）与本会话累计 input/output Token。
+- `/quota`（别名 `/usage`）：调用 `agy usage --json` 以 Markdown 表格展示周额度（Weekly）与 5 小时额度（5-Hour）剩余比例及重置时间。
 
 ## 协议支持范围
 
-- **已支持**：`ping`、`initialize`（SemVer 协商）、`reconnect`（快照恢复）、`subscribe`（遇到 `flowControl` 提议按规范优雅回退普通投递）、`unsubscribe`、`listSessions`、`createSession`、`disposeSession`、`fetchTurns`、`resolveSessionConfig`、`resourceResolve`、`resourceList`、`resourceRead`、`dispatchAction`（`chat/turnStarted`、`chat/turnCancelled`、`chat/toolCallConfirmed`、`chat/draftChanged`、`chat/isReadChanged`、`session/configChanged`、`session/titleChanged`、`session/activeClientSet`、`session/isReadChanged`、`session/isArchivedChanged`、`root/configChanged`）。
+- **已支持**：`ping`、`initialize`（SemVer 协商）、`reconnect`（快照恢复）、`subscribe`（遇到 `flowControl` 提议按规范优雅回退普通投递）、`unsubscribe`、`listSessions`、`createSession`、`disposeSession`、`fetchTurns`、`resolveSessionConfig`、`resourceResolve`、`resourceList`、`resourceRead`、`SessionModelInfo.maxContextWindow`、`dispatchAction`（`chat/turnStarted`、`chat/turnCancelled`、`chat/toolCallConfirmed`、`chat/draftChanged`、`chat/isReadChanged`、`chat/configChanged`、`session/configChanged`、`session/titleChanged`、`session/activeClientSet`、`session/isReadChanged`、`session/isArchivedChanged`、`root/configChanged`）。
 - **暂不在本期范围（未实现接口按 JSON-RPC 规范返回明确错误）**：SQLite 持久化与断线重连 Replay Buffer、可写文件接口与文件监听、Git Changesets 面板、远程终端（Terminal）及窗口流控。
 
 ## 常见问题排查

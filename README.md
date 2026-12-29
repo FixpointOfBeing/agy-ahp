@@ -16,6 +16,38 @@ English | [简体中文](README.zh-CN.md)
 - **Universal ACP → AHP Adapter / Bridge**: Works out of the box with `agy acp` and can wrap any other ACP v1 CLI coding agent via `--acp-cmd` / `--acp-arg`.
 - **First MoonBit SDK for Agent Host Protocol**: Provides both client and server (`AhpHost`) building blocks alongside official Rust, TypeScript, Go, Kotlin, Swift, and .NET AHP libraries.
 
+## Demos
+
+### 1. Real MoonBit Bugfix + Interactive Tool Approval (`agy acp` via `examples/vscode_launch`)
+
+Antigravity reads the workspace, pops up VS Code's native tool confirmation card (`Allow` / `Deny`) before running `moon test`, fixes the off-by-one bug in `lib.mbt`, and verifies all tests pass — with VS Code's native **`1M`** context window meter enabled via `SessionModelInfo.maxContextWindow`.
+
+![Real MoonBit bugfix and tool approval demo](docs/media/05-real-bugfix-demo.gif)
+
+[Full HD MP4](docs/media/05-real-bugfix-demo.mp4) · [Tool Approval Screenshot](docs/media/05-real-bugfix-approval.png) · [Fix Verified Screenshot](docs/media/05-real-bugfix-done.png)
+
+### 2. Built-in Zero-Token `/context` & `/quota` Commands
+
+Type `/context` to inspect the live conversation context window usage (`used / size` + cumulative tokens) or `/quota` (alias `/usage`) to query Google Antigravity's Weekly & 5-Hour remaining limits via `agy usage --json` without spending any LLM tokens.
+
+![Built-in /context and /quota commands demo](docs/media/06-config-context-quota-demo.gif)
+
+[Full HD MP4](docs/media/06-config-context-quota-demo.mp4) · [`/context` Screenshot](docs/media/06-slash-context.png) · [`/quota` Screenshot](docs/media/06-slash-quota.png)
+
+### 3. Google Antigravity Model Directory (8 Real Models) & Workspace Chat
+
+![Google Antigravity model picker and workspace chat demo](docs/media/04-agy-acp-demo.gif)
+
+[Full HD MP4](docs/media/04-agy-acp-demo.mp4) · [Model Picker Screenshot](docs/media/04-agy-acp-models.png) · [Chat Screenshot](docs/media/04-agy-acp-chat.png)
+
+### 4. Custom MoonBit AHP Host + Interactive Tool Approval (`examples/custom_host`)
+
+Build a standalone custom agent in ~50 lines of MoonBit using `@ahp_host.AhpHost` and connect it directly to VS Code Agents Window.
+
+![Custom MoonBit AHP Host interactive tool approval demo](docs/media/03-custom-host-tool-approval.gif)
+
+[Full HD MP4](docs/media/03-custom-host-tool-approval.mp4) · [Approval Card Screenshot](docs/media/03-custom-host-tool-approval.png) · [Approved Result Screenshot](docs/media/03-custom-host-approved.png)
+
 ## Architecture & Package Layout
 
 ```text
@@ -214,7 +246,7 @@ async fn run_client() -> Unit {
 
 ## Runnable Examples
 
-See [`examples/README.md`](examples/README.md) for standalone reproducible demos (no `agy` installation required):
+See [`examples/README.md`](examples/README.md) for standalone reproducible demos (no `agy` installation required for demos 1–3):
 
 ```bash
 # 1. Self-contained WebSocket Client + custom AhpHost end-to-end streaming demo
@@ -225,11 +257,23 @@ moon run examples/custom_host
 
 # 3. Full ACP v1 -> AHP 1.2.0 bridge backed by a minimal standalone Python ACP script
 moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py
+
+# 4. One-command launcher: starts agy-ahp + opens VS Code Agents Window on a workspace
+#    (uses an isolated --user-data-dir, skips Copilot welcome modal, disables $HOME skills scan)
+moon run examples/vscode_launch -- /path/to/workspace
 ```
+
+Additional screenshots: [`client_demo` Terminal](docs/media/01-client-demo.png) · [`fake_acp_agent.py` in VS Code](docs/media/02-fake-acp-agent-vscode.png).
+
+### Built-in Bridge Slash Commands (Zero LLM Tokens)
+
+When connected to the ACP bridge in VS Code Agents Window, you can also send:
+- `/context` — Displays current model, context window progress bar (`used / size`), and cumulative input/output tokens.
+- `/quota` (or `/usage`) — Queries `agy usage --json` and renders a Markdown table of Weekly and 5-Hour remaining limits with reset times.
 
 ## Protocol Scope
 
-- **Supported**: `ping`, `initialize` (SemVer negotiation), `reconnect` (snapshot recovery), `subscribe` (with graceful fallback to ordinary delivery on `flowControl` offers), `unsubscribe`, `listSessions`, `createSession`, `disposeSession`, `fetchTurns`, `resolveSessionConfig`, `resourceResolve`, `resourceList`, `resourceRead`, `dispatchAction` (`chat/turnStarted`, `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/draftChanged`, `chat/isReadChanged`, `session/configChanged`, `session/titleChanged`, `session/activeClientSet`, `session/isReadChanged`, `session/isArchivedChanged`, `root/configChanged`).
+- **Supported**: `ping`, `initialize` (SemVer negotiation), `reconnect` (snapshot recovery), `subscribe` (with graceful fallback to ordinary delivery on `flowControl` offers), `unsubscribe`, `listSessions`, `createSession`, `disposeSession`, `fetchTurns`, `resolveSessionConfig`, `resourceResolve`, `resourceList`, `resourceRead`, `SessionModelInfo.maxContextWindow`, `dispatchAction` (`chat/turnStarted`, `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/draftChanged`, `chat/isReadChanged`, `chat/configChanged`, `session/configChanged`, `session/titleChanged`, `session/activeClientSet`, `session/isReadChanged`, `session/isArchivedChanged`, `root/configChanged`).
 - **Out of scope (returns standard JSON-RPC errors where applicable)**: persistent SQLite session storage & replay buffer, writable filesystem APIs & file watchers, Git changesets, remote terminals, and windowed flow control.
 
 ## Troubleshooting
