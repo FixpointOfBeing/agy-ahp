@@ -280,15 +280,18 @@ moon run examples/vscode_launch -- /path/to/workspace
 
 - **在 VS Code Agents Window 首次发消息时一直转圈 30~90 秒才开始响应**：
   VS Code Agents Window 在向任意远程 Agent Host 发出 `createSession` 之前，会强制扫描 `$HOME` 下的 `~/.copilot/skills`、`~/.agents/skills`、`~/.claude/skills`（即使指定了独立的 `--user-data-dir` 也会扫描），并将所有启用 Skill 目录里的**每个子文件**逐个读取、算哈希并打包进 `vscode-synced-customization`。如果其中某个 Skill 目录包含数千个文件（例如大型本地文档/Wiki 类 Skill），VS Code 渲染进程会卡在打包阶段长达数十秒。
-  **解决方法**：在 Agents Window 左侧 **Customizations → Skills** 中关闭对应巨型 Skill，或在 VS Code `settings.json` 中排除对应目录（不影响 `agy acp` 自身加载其原生技能）：
+  **解决方法**：在 Agents Window 左侧 **Customizations → Skills** 中关闭对应巨型 Skill，或在 VS Code `settings.json` 中**同时**关闭 `chat.useAgentSkills` 并排除上述 3 个 `$HOME` 默认目录（实测仅设 `"chat.useAgentSkills": false` 仍无法阻止 Customizations 模块扫描默认路径；关闭后不影响 `agy acp` 自身加载原生技能）：
   ```json
   {
+    "chat.useAgentSkills": false,
     "chat.agentSkillsLocations": {
-      "~/.copilot/skills": false
+      "~/.copilot/skills": false,
+      "~/.agents/skills": false,
+      "~/.claude/skills": false
     }
   }
   ```
-  *（或直接设置 `"chat.useAgentSkills": false` 彻底跳过 VS Code 侧的 Skill 同步打包。）*
+  *（或直接运行 `moon run examples/vscode_launch -- /path/to/workspace`，会自动写入上述配置并附带 `--skip-sessions-welcome` 免登录弹窗启动。）*
 - **开启 `--verbose` 抓包排查时**：
   请配合 `stdbuf -oL` 并将日志重定向到工作区之外（例如 `stdbuf -oL agy-ahp --verbose > /tmp/agy-ahp.log 2>&1`），避免 `stdout` 块缓冲导致日志文件为空，也避免持续写入工作区触发 VS Code 反复执行 `git status`。
 

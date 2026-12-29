@@ -279,16 +279,19 @@ When connected to the ACP bridge in VS Code Agents Window, you can also send:
 ## Troubleshooting
 
 - **First message in VS Code Agents Window spins for 30–90s before starting**:
-  Before sending `createSession` to any Remote Agent Host, VS Code Agents Window bundles all enabled local agent skills from `~/.copilot/skills`, `~/.agents/skills`, and `~/.claude/skills` (even when using a separate `--user-data-dir`) into a virtual `vscode-synced-customization` package. If one of those skill folders contains thousands of files (for example, a large local wiki/docs skill), the VS Code renderer will stall while hashing and copying every file.
-  **Fix**: Disable the heavy skill in Agents Window (**Customizations → Skills**), exclude that directory, or disable VS Code skill syncing in `settings.json` (`agy acp` still loads its own native skills independently):
+  Before sending `createSession` to any Remote Agent Host, VS Code Agents Window scans `~/.copilot/skills`, `~/.agents/skills`, and `~/.claude/skills` (even when using a separate `--user-data-dir`) and bundles all enabled skill files into a virtual `vscode-synced-customization` package. If one of those skill folders contains thousands of files (for example, a large local wiki/docs skill), the VS Code renderer will stall while hashing and copying every file.
+  **Fix**: Disable the heavy skill in Agents Window (**Customizations → Skills**), or disable both `chat.useAgentSkills` and the `$HOME` entries in `chat.agentSkillsLocations` in `settings.json` (setting `chat.useAgentSkills: false` alone does not stop the Customizations scanner from walking default skill directories; `agy acp` still loads its own native skills independently):
   ```json
   {
+    "chat.useAgentSkills": false,
     "chat.agentSkillsLocations": {
-      "~/.copilot/skills": false
+      "~/.copilot/skills": false,
+      "~/.agents/skills": false,
+      "~/.claude/skills": false
     }
   }
   ```
-  *(Or set `"chat.useAgentSkills": false` to skip all VS Code skill bundling.)*
+  *(Or launch via `moon run examples/vscode_launch -- /path/to/workspace`, which writes these settings automatically and passes `--skip-sessions-welcome`.)*
 - **Slow initial connect in huge build directories**:
   When `--verbose` is enabled, redirect logs outside the workspace (e.g., `stdbuf -oL agy-ahp --verbose > /tmp/agy-ahp.log 2>&1`) so continuous log writes do not trigger repeated Git refreshes in VS Code.
 
