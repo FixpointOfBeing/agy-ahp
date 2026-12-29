@@ -95,13 +95,28 @@ async fn AcpBridge::route_acp_update(
         acp_sess.tool_inputs.remove(ev.tool_call_id)
       }
     }
-    UsageUpdate(u) =>
+    UsageUpdate(u) => {
+      if u.used is Some(v) {
+        acp_sess.context_used = Some(v)
+      }
+      if u.size is Some(v) {
+        acp_sess.context_size = Some(v)
+        self.update_model_context_window(host, acp_sess.current_model_id, v)
+      }
+      if u.input_tokens is Some(v) {
+        acp_sess.total_input_tokens += v
+      }
+      if u.output_tokens is Some(v) {
+        acp_sess.total_output_tokens += v
+      }
+      acp_sess.usage_updates += 1
       ctx.emit_usage(
         input_tokens?=u.input_tokens,
         output_tokens?=u.output_tokens,
         used?=u.used,
         size?=u.size,
       )
+    }
     _ => ()
   }
 }
@@ -158,6 +173,23 @@ async fn AcpBridge::run_turn(
   guard self.sessions_by_chat.get(req.chat_channel) is Some(acp_sess) else {
     ctx.fail("acp_error", "no ACP session bound to chat")
     return
+  }
+  match match_builtin_command(req.text) {
+    Some("context") => {
+      ctx.emit_markdown(format_context_markdown(acp_sess))
+      ctx.complete()
+      return
+    }
+    Some("quota") => {
+      ctx.emit_reasoning(
+        "Querying account quota via `\{self.command} usage --json`...",
+      )
+      let md = self.run_quota_command()
+      ctx.emit_markdown(md)
+      ctx.complete()
+      return
+    }
+    _ => ()
   }
   self.switch_model_if_needed(acp_sess, req.model_id)
 

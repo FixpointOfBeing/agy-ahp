@@ -6,7 +6,9 @@ import {
   "fixpointofbeing/agy-ahp/ahp_host",
   "fixpointofbeing/agy-ahp/rpc",
   "moonbitlang/async",
+  "moonbitlang/async/process",
   "moonbitlang/core/env",
+  "moonbitlang/core/json",
   "moonbitstack/moonjrpc",
 }
 

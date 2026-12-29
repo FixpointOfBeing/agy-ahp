@@ -56,6 +56,7 @@ pub fn SessionModelInfo::from_json(
     id,
     provider: json_str(obj, "provider").unwrap_or(""),
     name: json_str(obj, "name").unwrap_or(id),
+    max_context_window: json_int64(obj, "maxContextWindow"),
   }
 }
 

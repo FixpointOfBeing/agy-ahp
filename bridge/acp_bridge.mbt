@@ -21,6 +21,11 @@ priv struct AcpChatSession {
   mode_uses_legacy : Bool
   tool_titles : Map[String, String]
   tool_inputs : Map[String, String]
+  mut context_used : Int64?
+  mut context_size : Int64?
+  mut total_input_tokens : Int64
+  mut total_output_tokens : Int64
+  mut usage_updates : Int
 }
 
 ///|
@@ -36,6 +41,7 @@ priv struct AcpBridge {
   mut shared_acp : @acp.AcpClient?
   mut shared_acp_gen : Int
   mut host_ref : @ahp_host.AhpHost?
+  mut known_models : Array[@ahp.SessionModelInfo]
   sessions_by_chat : Map[String, AcpChatSession]
   chat_by_acp_id : Map[String, String]
 }
@@ -236,6 +242,11 @@ async fn AcpBridge::start_session_for_chat(
       mode_uses_legacy,
       tool_titles: {},
       tool_inputs: {},
+      context_used: None,
+      context_size: None,
+      total_input_tokens: 0L,
+      total_output_tokens: 0L,
+      usage_updates: 0,
     }
   } catch {
     err => {
@@ -285,6 +296,7 @@ pub fn new_acp_host(
     shared_acp: None,
     shared_acp_gen: 0,
     host_ref: None,
+    known_models: [],
     sessions_by_chat: {},
     chat_by_acp_id: {},
   }
@@ -293,7 +305,12 @@ pub fn new_acp_host(
     display_name,
     description,
     models: [
-      @ahp.SessionModelInfo::{ id: "default", provider, name: "Agent Default" },
+      @ahp.SessionModelInfo::{
+        id: "default",
+        provider,
+        name: "Agent Default",
+        max_context_window: None,
+      },
     ],
   }
   let hooks = @ahp_host.AgentHooks::{

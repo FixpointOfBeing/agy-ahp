@@ -325,6 +325,7 @@ pub(all) struct SessionModelInfo {
   id : String
   provider : String
   name : String
+  max_context_window : Int64?
 }
 pub fn SessionModelInfo::from_json(@json.Json) -> Self raise AhpDecodeError
 pub fn SessionModelInfo::to_json(Self) -> @json.Json

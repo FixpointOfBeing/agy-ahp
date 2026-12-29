@@ -21,15 +21,20 @@ pub(all) struct SessionModelInfo {
   id : String
   provider : String
   name : String
+  max_context_window : Int64?
 }
 
 ///|
 pub fn SessionModelInfo::to_json(self : SessionModelInfo) -> Json {
-  Json::object({
+  let obj : Map[String, Json] = {
     "id": Json::string(self.id),
     "provider": Json::string(self.provider),
     "name": Json::string(self.name),
-  })
+  }
+  if self.max_context_window is Some(limit) {
+    obj["maxContextWindow"] = Json::number(limit.to_double())
+  }
+  Json::object(obj)
 }
 
 ///|

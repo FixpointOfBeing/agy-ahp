@@ -21,6 +21,7 @@ fn extract_acp_models(
           id: choice.value,
           provider,
           name: choice.name,
+          max_context_window: None,
         })
       }
       break
@@ -30,10 +31,35 @@ fn extract_acp_models(
   if discovered.length() == 0 {
     current_model_id = sess_res.current_model_id
     for m in sess_res.models {
-      discovered.push(@ahp.SessionModelInfo::{ id: m.id, provider, name: m.name })
+      discovered.push(@ahp.SessionModelInfo::{
+        id: m.id,
+        provider,
+        name: m.name,
+        max_context_window: None,
+      })
     }
   }
   (discovered, model_config_id, current_model_id)
+}
+
+///|
+fn merge_known_context_windows(
+  discovered : Array[@ahp.SessionModelInfo],
+  existing : Array[@ahp.SessionModelInfo],
+) -> Array[@ahp.SessionModelInfo] {
+  let by_id : Map[String, Int64] = Map([])
+  for m in existing {
+    if m.max_context_window is Some(limit) {
+      by_id[m.id] = limit
+    }
+  }
+  discovered.map(m => {
+    let limit = match m.max_context_window {
+      Some(_) => m.max_context_window
+      None => by_id.get(m.id)
+    }
+    @ahp.SessionModelInfo::{ ..m, max_context_window: limit }
+  })
 }
 
 ///|
@@ -46,8 +72,40 @@ async fn AcpBridge::sync_models(
     self.provider,
     sess_res,
   )
-  host.update_agent_models(self.provider, discovered)
+  let merged = merge_known_context_windows(discovered, self.known_models)
+  self.known_models = merged
+  host.update_agent_models(self.provider, merged)
   (model_config_id, current_model_id)
+}
+
+///|
+/// 当 ACP `usage_update` 报告了当前模型的上下文窗口大小 `size` 时，回填到 `SessionModelInfo.maxContextWindow`。
+async fn AcpBridge::update_model_context_window(
+  self : AcpBridge,
+  host : @ahp_host.AhpHost,
+  model_id : String?,
+  context_size : Int64,
+) -> Unit {
+  if context_size <= 0L || self.known_models.length() == 0 {
+    return
+  }
+  let mut changed = false
+  let updated : Array[@ahp.SessionModelInfo] = self.known_models.map(m => {
+    let matches = match model_id {
+      Some(id) => m.id == id
+      None => true
+    }
+    if matches && m.max_context_window != Some(context_size) {
+      changed = true
+      @ahp.SessionModelInfo::{ ..m, max_context_window: Some(context_size) }
+    } else {
+      m
+    }
+  })
+  if changed {
+    self.known_models = updated
+    host.update_agent_models(self.provider, updated)
+  }
 }
 
 ///|
@@ -182,6 +240,7 @@ async fn AcpBridge::sync_config_options_update(
           id: choice.value,
           provider: self.provider,
           name: choice.name,
+          max_context_window: None,
         })
       }
       continue
@@ -208,7 +267,12 @@ async fn AcpBridge::sync_config_options_update(
   }
 
   if discovered_models.length() > 0 {
-    host.update_agent_models(self.provider, discovered_models)
+    let merged = merge_known_context_windows(
+      discovered_models,
+      self.known_models,
+    )
+    self.known_models = merged
+    host.update_agent_models(self.provider, merged)
   }
   if props.length() > 0 {
     let schema = Json::object({

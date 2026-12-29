@@ -18,6 +18,7 @@ pub fn AhpHost::new_mock(
       id: "mock-default",
       provider,
       name: "Antigravity Default (Mock)",
+      max_context_window: Some(128_000L),
     },
   ]
   AhpHost::from_turn_handler(

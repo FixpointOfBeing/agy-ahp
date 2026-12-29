@@ -144,7 +144,15 @@ pub fn AhpHost::from_turn_handler(
 ) -> AhpHost {
   let model_list = match models {
     Some(m) if m.length() > 0 => m
-    _ => [@ahp.SessionModelInfo::{ id: "default", provider, name: "Default" }]
+    _ =>
+      [
+        @ahp.SessionModelInfo::{
+          id: "default",
+          provider,
+          name: "Default",
+          max_context_window: None,
+        },
+      ]
   }
   let agent = @ahp.AgentInfo::{
     provider,

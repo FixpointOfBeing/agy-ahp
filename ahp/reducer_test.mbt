@@ -37,6 +37,7 @@ test "reduce_root updates agents and activeSessions without mutating input" {
         id: "gemini-4-neon",
         provider: "antigravity",
         name: "Gemini Neon",
+        max_context_window: Some(1_000_000L),
       },
     ],
   }

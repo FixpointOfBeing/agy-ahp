@@ -29,6 +29,11 @@ fn new_wb_acp_session(
     mode_uses_legacy,
     tool_titles: {},
     tool_inputs: {},
+    context_used: None,
+    context_size: None,
+    total_input_tokens: 0L,
+    total_output_tokens: 0L,
+    usage_updates: 0,
   }
 }
 
@@ -49,6 +54,7 @@ async fn with_wb_harness(
     shared_acp: None,
     shared_acp_gen: 0,
     host_ref: None,
+    known_models: [],
     sessions_by_chat: {},
     chat_by_acp_id: {},
   }
@@ -61,6 +67,7 @@ async fn with_wb_harness(
         id: "default",
         provider: "antigravity",
         name: "Default",
+        max_context_window: None,
       },
     ],
   }
@@ -720,6 +727,71 @@ async test "ACP config_option_update syncs models, schema, and session/configCha
         abort("expected resolved config values")
       }
       assert_eq(vals.get("thought_level"), Some(Json::string("high")))
+    },
+  )
+}
+
+///|
+test "format_quota_markdown renders weekly and 5-hour limits including disabled buckets" {
+  let sample =
+    #|{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","description":"Models within this group: Gemini Neon","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.84,"reset_time":"2027-01-03T04:05:40Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.73,"reset_time":"2026-12-29T18:28:07Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0,"reset_time":"2027-01-02T07:50:24Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","disabled":true,"remaining_fraction":1}]}]}}}
+  let md = format_quota_markdown(sample)
+  assert_true(md.contains("### Account Quota"))
+  assert_true(md.contains("| Gemini Models | Weekly |"))
+  assert_true(md.contains("**84%**"))
+  assert_true(md.contains("| Gemini Models | 5-Hour |"))
+  assert_true(md.contains("**73%**"))
+  assert_true(md.contains("| Claude and GPT models | 5-Hour | *disabled* |"))
+}
+
+///|
+async test "ACP bridge /context command reports context window without invoking upstream prompt" {
+  let prompt_calls : Ref[Int] = Ref(0)
+  with_wb_harness(
+    (meth, _params, _acp_server) => {
+      match meth {
+        "session/prompt" => {
+          prompt_calls.val += 1
+          Json::object({ "stopReason": Json::string("end_turn") })
+        }
+        _ => @rpc.method_not_found_error(meth)
+      }
+    },
+    async fn(h) {
+      let acp_sess = new_wb_acp_session(
+        h.acp_client,
+        "acp-ctx-1",
+        current_model_id="gemini-4-neon",
+      )
+      acp_sess.context_used = Some(25_000L)
+      acp_sess.context_size = Some(1_000_000L)
+      acp_sess.total_input_tokens = 30_000L
+      acp_sess.total_output_tokens = 1_200L
+      acp_sess.usage_updates = 2
+
+      let chat_uri = h.setup_bound_chat("ahp-session:/wb-ctx", acp_sess)
+      let mut chat = @ahp.ChatState::from_json(
+        h.ahp_client.subscribe(chat_uri).state,
+      )
+
+      let _ = h.ahp_client.start_turn(chat_uri, "t-ctx", "/context")
+      for ;; {
+        let env = h.actions.get()
+        if env.channel == chat_uri {
+          chat = @ahp.reduce_chat(chat, env.action)
+          if chat.turns.length() == 1 {
+            break
+          }
+        }
+      }
+      assert_eq(prompt_calls.val, 0)
+      guard chat.turns[0].response_parts[0] is @ahp.ResponsePart::Markdown(md) else {
+        abort("expected markdown response for /context")
+      }
+      assert_true(md.content.contains("gemini-4-neon"))
+      assert_true(md.content.contains("25,000"))
+      assert_true(md.content.contains("1,000,000"))
+      assert_true(md.content.contains("2.5%"))
     },
   )
 }

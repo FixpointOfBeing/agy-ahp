@@ -54,6 +54,7 @@ fn parse_agent_list(json : Json?) -> Array[AgentInfo]? {
           id,
           provider: json_str(m_obj, "provider").unwrap_or(provider),
           name: json_str(m_obj, "name").unwrap_or(id),
+          max_context_window: json_int64(m_obj, "maxContextWindow"),
         })
       }
     }
