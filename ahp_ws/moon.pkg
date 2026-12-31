@@ -17,3 +17,7 @@ import {
   "moonbitlang/async/aqueue",
   "moonbitlang/core/json",
 } for "test"
+
+options(
+  "native-stub": [ "rand_stub.c" ],
+)

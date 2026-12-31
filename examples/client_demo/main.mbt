@@ -20,8 +20,7 @@ async fn main {
   }
   let server = @ahp_ws.AhpServer::bind(config, host)
   defer server.close()
-  let port = server.port()
-  let url = "ws://127.0.0.1:\{port}/ahp"
+  let url = server.ws_url()
 
   @async.with_task_group(async fn(group) {
     group.spawn_bg(no_wait=true, async fn() { server.run() })

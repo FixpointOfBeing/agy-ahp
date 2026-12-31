@@ -3,21 +3,32 @@ test "parse_launch_args defaults and flags" {
   let defaults = parse_launch_args(["vscode_launch"])
   assert_eq(defaults.workspace, None)
   assert_eq(defaults.port, 0)
+  assert_eq(defaults.auth_token.length(), 32)
   assert_eq(defaults.mock_mode, false)
   assert_eq(defaults.disable_skills, true)
   assert_eq(defaults.acp_cmd, "agy")
   assert_eq(defaults.acp_args, ["acp"])
 
   let custom = parse_launch_args([
-    "vscode_launch", "--mock", "--port", "18766", "--token", "sec-1", "--enable-skills",
-    "--no-launch", "demo-ws",
+    "vscode_launch", "--mock", "--port", "18766", "--enable-skills", "--no-launch",
+    "demo-ws",
   ])
   assert_eq(custom.workspace, Some("demo-ws"))
   assert_eq(custom.port, 18766)
-  assert_eq(custom.auth_token, Some("sec-1"))
+  assert_eq(custom.auth_token.length(), 32)
+  assert_true(custom.auth_token != defaults.auth_token)
   assert_eq(custom.mock_mode, true)
   assert_eq(custom.disable_skills, false)
   assert_eq(custom.no_launch, true)
+
+  // 不允许通过 `--token` 命令行参数传入令牌
+  let token_flag_rejected = try {
+    let _ = parse_launch_args(["vscode_launch", "--token", "weak"])
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(token_flag_rejected)
 }
 
 ///|
@@ -25,9 +36,8 @@ test "build_vscode_settings_json disables skills by default and preserves existi
   let existing = Json::object({ "editor.fontSize": Json::number(14.0) })
   let settings = build_vscode_settings_json(
     Some(existing),
-    address="127.0.0.1:18765/ahp",
+    address="127.0.0.1:18765/ahp?token=demo-token",
     name="Antigravity (agy-ahp)",
-    token=Some("demo-token"),
     disable_skills=true,
   )
   guard settings is Object(map) else { fail("expected JSON object") }
@@ -44,15 +54,17 @@ test "build_vscode_settings_json disables skills by default and preserves existi
   }
   assert_eq(hosts.length(), 1)
   guard hosts[0] is Object(entry) else { fail("expected host object") }
-  assert_eq(entry.get("address"), Some(Json::string("127.0.0.1:18765/ahp")))
+  assert_eq(
+    entry.get("address"),
+    Some(Json::string("127.0.0.1:18765/ahp?token=demo-token")),
+  )
   assert_eq(entry.get("name"), Some(Json::string("Antigravity (agy-ahp)")))
-  assert_eq(entry.get("connectionToken"), Some(Json::string("demo-token")))
+  assert_eq(entry.get("connectionToken"), None)
 
   let with_skills = build_vscode_settings_json(
     None,
-    address="127.0.0.1:18765/ahp",
+    address="127.0.0.1:18765/ahp?token=demo-token",
     name="Demo",
-    token=None,
     disable_skills=false,
   )
   guard with_skills is Object(map2) else { fail("expected JSON object") }
@@ -80,9 +92,8 @@ async test "write_vscode_profile_settings creates User/settings.json" {
 
   let path = write_vscode_profile_settings(
     profile_dir,
-    address="127.0.0.1:19999/ahp",
+    address="127.0.0.1:19999/ahp?token=test-tok",
     name="Test Agent",
-    token=None,
     disable_skills=true,
   )
   assert_true(@fs.exists(path))

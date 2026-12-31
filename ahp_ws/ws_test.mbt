@@ -8,13 +8,13 @@ async fn with_ephemeral_ws_server(
   allowed_origins~ : Array[String] = [],
   wire_tap~ : Bool = false,
   on_log? : (String) -> Unit,
-  body : async (Int) -> Unit,
+  body : async (Int, String, String) -> Unit,
 ) -> Unit {
   let config = @ahp_ws.ServerConfig::{
     host: "127.0.0.1",
     port: 0,
     ws_path: "/ahp",
-    auth_token,
+    auth_token: auth_token.unwrap_or(""),
     allowed_origins,
     wire_tap,
     on_log,
@@ -22,25 +22,47 @@ async fn with_ephemeral_ws_server(
   let srv = @ahp_ws.AhpServer::bind(config, host)
   defer srv.close()
   let port = srv.port()
+  let token = srv.auth_token()
+  let ws_url = srv.ws_url()
   @async.with_task_group(async fn(group) {
     group.spawn_bg(no_wait=true, async fn() { srv.run() })
-    body(port)
+    body(port, token, ws_url)
     group.return_immediately(())
   })
 }
 
 ///|
-test "ServerConfig::default uses port 18765 and allows VS Code desktop origin" {
+test "generate_auth_token produces distinct 32-char URL-safe tokens and append_token_to_url appends query" {
+  let t1 = @ahp_ws.generate_auth_token()
+  let t2 = @ahp_ws.generate_auth_token()
+  assert_eq(t1.length(), 32)
+  assert_eq(t2.length(), 32)
+  assert_true(t1 != t2)
+  assert_eq(
+    @ahp_ws.append_token_to_url("ws://127.0.0.1:18765/ahp", "abc"),
+    "ws://127.0.0.1:18765/ahp?token=abc",
+  )
+  assert_eq(
+    @ahp_ws.append_token_to_url("ws://127.0.0.1:18765/ahp?foo=1", "abc"),
+    "ws://127.0.0.1:18765/ahp?foo=1&token=abc",
+  )
+}
+
+///|
+test "ServerConfig::default uses port 18765, auto-generates token, and allows VS Code desktop origin" {
   let cfg = @ahp_ws.ServerConfig::default()
   assert_eq(cfg.port, 18765)
   assert_eq(cfg.ws_path, "/ahp")
+  assert_eq(cfg.auth_token.length(), 32)
   assert_eq(cfg.allowed_origins, [@ahp_ws.default_vscode_origin])
 }
 
 ///|
 async test "GET /healthz returns 200 ok JSON and unknown paths return 404" {
   let host = @ahp_host.AhpHost::new_mock(mock_chunk_delay_ms=0)
-  with_ephemeral_ws_server(host, async fn(port) {
+  with_ephemeral_ws_server(host, async fn(port, token, ws_url) {
+    assert_eq(token.length(), 32)
+    assert_eq(ws_url, "ws://127.0.0.1:\{port}/ahp?token=\{token}")
     let (res, body) = @http.get("http://127.0.0.1:\{port}/healthz")
     assert_eq(res.code, 200)
     assert_eq(
@@ -52,6 +74,20 @@ async test "GET /healthz returns 200 ok JSON and unknown paths return 404" {
     )
     let (missing, _) = @http.get("http://127.0.0.1:\{port}/unknown")
     assert_eq(missing.code, 404)
+
+    // 即使未显式传 token，也自动生成令牌并拒绝无令牌连接
+    let rejected : Bool = try {
+      let ws = @websocket.connect("ws://127.0.0.1:\{port}/ahp")
+      ws.close()
+      false
+    } catch {
+      @websocket.HandshakeRejected(_, resp) => resp.code == 401
+      _ => false
+    }
+    assert_true(rejected)
+
+    // 使用带自动生成令牌的 ws_url 可直接连接成功
+    @ahp_ws.with_ws_client(ws_url, async fn(client) { client.ping() })
   })
 }
 
@@ -71,7 +107,7 @@ async test "with_ws_client authenticates and streams custom AhpHost turn over lo
     host,
     auth_token="ws-secret",
     on_log=line => logs.push(line),
-    async fn(port) {
+    async fn(port, _token, _ws_url) {
       // 未携带令牌时握手被 401 拒绝
       let rejected : Bool = try {
         let ws = @websocket.connect("ws://127.0.0.1:\{port}/ahp")
@@ -168,11 +204,11 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
     host,
     allowed_origins=[@ahp_ws.default_vscode_origin, "https://trusted.local"],
     on_log=line => logs.push(line),
-    async fn(port) {
+    async fn(port, _token, ws_url) {
       // 未在白名单的网页 Origin 必须被 403 拒绝（防御 CSWSH）并记录日志
       let evil_rejected : Bool = try {
         let ws = @websocket.connect(
-          "ws://127.0.0.1:\{port}/ahp",
+          ws_url,
           headers={ "origin": "https://evil.example.com" },
         )
         ws.close()
@@ -185,7 +221,7 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
 
       // VS Code Agents Window（Electron 渲染进程）默认 Origin 正常通过
       let ws_vscode = @websocket.connect(
-        "ws://127.0.0.1:\{port}/ahp",
+        ws_url,
         headers={ "origin": @ahp_ws.default_vscode_origin },
       )
       defer ws_vscode.close()
@@ -205,7 +241,7 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
 
       // 显式白名单内的 Origin 正常通过
       let ws_ok = @websocket.connect(
-        "ws://127.0.0.1:\{port}/ahp",
+        ws_url,
         headers={ "origin": "https://trusted.local" },
       )
       defer ws_ok.close()
@@ -219,6 +255,7 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
         }
         group.return_immediately(())
       })
+      let _ = port
     },
   )
   assert_true(

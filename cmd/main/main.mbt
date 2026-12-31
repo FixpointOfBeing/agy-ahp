@@ -3,7 +3,7 @@ priv struct CliOptions {
   host : String
   port : Int
   ws_path : String
-  auth_token : String?
+  auth_token : String
   allowed_origins : Array[String]
   allowed_dirs : Array[String]
   verbose : Bool
@@ -25,7 +25,6 @@ fn print_usage() -> Unit {
   println("  --host <addr>         Bind address (default: 127.0.0.1)")
   println("  --port <port>         Listen port (default: 18765)")
   println("  --path <path>         WebSocket path (default: /ahp)")
-  println("  --token <token>       Optional Bearer / ?token= / ?tkn= auth token")
   println("  --allow-dir <path>    Allowed workspace root for resource* APIs (repeatable; default: cwd)")
   println("  --allow-origin <url>  Extra allowed WebSocket Origin (repeatable; default allows vscode-file://vscode-app)")
   println("  --acp-cmd <cmd>       ACP v1 executable (default: agy)")
@@ -72,7 +71,6 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
   let mut host = "127.0.0.1"
   let mut port = @ahp_ws.default_port
   let mut ws_path = @ahp_ws.default_ws_path
-  let mut auth_token : String? = None
   let allowed_origins : Array[String] = [@ahp_ws.default_vscode_origin]
   let allowed_dirs : Array[String] = []
   let mut verbose = false
@@ -113,10 +111,6 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
       }
       "--path" => {
         ws_path = require_next_arg(args, i, "--path")
-        i += 1
-      }
-      "--token" => {
-        auth_token = Some(require_next_arg(args, i, "--token"))
         i += 1
       }
       "--allow-dir" => {
@@ -168,6 +162,9 @@ fn parse_cli_args(args : Array[String]) -> CliOptions {
   if !custom_cmd && acp_args.length() == 0 {
     acp_args.push("acp")
   }
+
+  // 每次启动自动生成密码学安全随机令牌（不接受命令行传参，避免经由进程参数或 shell 历史泄露）
+  let auth_token = @ahp_ws.generate_auth_token()
 
   CliOptions::{
     host,
@@ -258,10 +255,18 @@ fn print_listening_banner(opts : CliOptions, actual_port : Int) -> Unit {
   } else {
     "ACP bridge (\{opts.acp_cmd} \{opts.acp_args.join(" ")})"
   }
+  let ws_url = @ahp_ws.append_token_to_url(
+    "ws://\{opts.host}:\{actual_port}\{opts.ws_path}",
+    opts.auth_token,
+  )
+  let vscode_addr = @ahp_ws.append_token_to_url(
+    "\{opts.host}:\{actual_port}\{opts.ws_path}",
+    opts.auth_token,
+  )
   println("agy-ahp listening [\{mode_label}]:")
   println("  Health check : http://\{opts.host}:\{actual_port}/healthz")
-  println("  AHP WebSocket: ws://\{opts.host}:\{actual_port}\{opts.ws_path}")
-  println("  VS Code addr : \{opts.host}:\{actual_port}\{opts.ws_path}")
+  println("  AHP WebSocket: \{ws_url}")
+  println("  VS Code addr : \{vscode_addr}")
   if opts.verbose {
     println("  Wire-tap log : enabled (raw JSON-RPC frames printed to stdout)")
   } else {

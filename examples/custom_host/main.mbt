@@ -53,7 +53,8 @@ async fn main {
     port: 18766,
   }
   let server = @ahp_ws.AhpServer::bind(config, host)
-  println("Custom MoonBit AHP Host listening on ws://127.0.0.1:18766/ahp")
+  println("Custom MoonBit AHP Host listening on \{server.ws_url()}")
+  println("VS Code address: \{server.vscode_address()}")
   println("Health check: http://127.0.0.1:18766/healthz")
   server.run()
 }

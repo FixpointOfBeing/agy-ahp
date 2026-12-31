@@ -8,7 +8,7 @@ priv struct LaunchOptions {
   workspace : String?
   user_data_dir : String?
   port : Int
-  auth_token : String?
+  auth_token : String
   provider : String
   display_name : String
   acp_cmd : String
@@ -78,9 +78,6 @@ fn print_usage() -> Unit {
     "  --port <port>         AHP listen port (default: 0 = auto free port)",
   )
   println(
-    "  --token <token>       Optional AHP auth token (also written to VS Code settings.json)",
-  )
-  println(
     "  --provider <id>       AHP agent provider ID (default: antigravity)",
   )
   println(
@@ -144,7 +141,6 @@ fn parse_launch_args(args : Array[String]) -> LaunchOptions raise Failure {
   let mut workspace : String? = None
   let mut user_data_dir : String? = None
   let mut port = 0
-  let mut auth_token : String? = None
   let mut provider = "antigravity"
   let mut display_name = "Antigravity (agy-ahp)"
   let mut acp_cmd = "agy"
@@ -180,10 +176,6 @@ fn parse_launch_args(args : Array[String]) -> LaunchOptions raise Failure {
           Some(parsed) => port = parsed
           None => fail("invalid port '\{raw}' (expected 0..65535)")
         }
-        i += 1
-      }
-      "--token" => {
-        auth_token = Some(require_arg_value(args, i, "--token"))
         i += 1
       }
       "--provider" => {
@@ -227,6 +219,8 @@ fn parse_launch_args(args : Array[String]) -> LaunchOptions raise Failure {
     acp_args.push("acp")
   }
 
+  let auth_token = @ahp_ws.generate_auth_token()
+
   LaunchOptions::{
     workspace,
     user_data_dir,
@@ -258,7 +252,6 @@ fn build_vscode_settings_json(
   existing : Json?,
   address~ : String,
   name~ : String,
-  token~ : String?,
   disable_skills~ : Bool,
 ) -> Json {
   let root : Map[String, Json] = match existing {
@@ -269,9 +262,6 @@ fn build_vscode_settings_json(
   let host_entry : Map[String, Json] = {
     "address": Json::string(address),
     "name": Json::string(name),
-  }
-  if token is Some(tok) {
-    host_entry["connectionToken"] = Json::string(tok)
   }
   root["chat.remoteAgentHosts"] = Json::array([Json::object(host_entry)])
 
@@ -296,7 +286,6 @@ async fn write_vscode_profile_settings(
   profile_dir : String,
   address~ : String,
   name~ : String,
-  token~ : String?,
   disable_skills~ : Bool,
 ) -> String {
   let user_dir = join_path(profile_dir, "User")
@@ -327,7 +316,6 @@ async fn write_vscode_profile_settings(
     existing,
     address~,
     name~,
-    token~,
     disable_skills~,
   )
   let body = "\{settings.stringify(indent=2)}\n"
@@ -498,7 +486,7 @@ async fn serve_and_launch(
   defer srv.close()
 
   let actual_port = srv.port()
-  let address = "127.0.0.1:\{actual_port}\{@ahp_ws.default_ws_path}"
+  let address = srv.vscode_address()
   let profile_dir = match opts.user_data_dir {
     Some(dir) => {
       @fs.mkdir(dir, recursive=true, allow_exist=true)
@@ -510,7 +498,6 @@ async fn serve_and_launch(
     profile_dir,
     address~,
     name=opts.display_name,
-    token=opts.auth_token,
     disable_skills=opts.disable_skills,
   )
 
@@ -526,7 +513,7 @@ async fn serve_and_launch(
   }
   println("agy-ahp ready [\{mode_label}]:")
   println("  Workspace     : \{workspace}")
-  println("  AHP WebSocket : ws://\{address}")
+  println("  AHP WebSocket : \{srv.ws_url()}")
   println("  Health check  : http://127.0.0.1:\{actual_port}/healthz")
   println("  VS Code dir   : \{profile_dir}")
   println("  Settings file : \{settings_path}")

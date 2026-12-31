@@ -13,26 +13,34 @@ pub let default_vscode_origin : String = "vscode-file://vscode-app"
 
 ///|
 /// AHP HTTP/WebSocket 监听配置。
+/// - `auth_token`：WebSocket 访问令牌（强制校验；若为空串，`AhpServer::bind` 会自动生成安全随机令牌）。
 /// - `allowed_origins`：允许发起 WebSocket 握手的 `Origin` 白名单；默认仅放行 VS Code 桌面端 `vscode-file://vscode-app` 以及不带 `Origin` 的原生/CLI 客户端，拒绝任意浏览器网页 CSWSH。
 /// - `wire_tap`：是否将原始 JSON-RPC 收发帧打印到 `on_log`（默认关闭，防止敏感 prompt/工具输出写入终端日志）。
 pub(all) struct ServerConfig {
   host : String
   port : Int
   ws_path : String
-  auth_token : String?
+  auth_token : String
   allowed_origins : Array[String]
   wire_tap : Bool
   on_log : ((String) -> Unit)?
 }
 
 ///|
-/// 返回默认监听配置（`127.0.0.1:18765`，路径 `/ahp`，默认允许 `vscode-file://vscode-app`、拒绝未列白名单的浏览器 Origin，默认关闭 wire-tap）。
-pub fn ServerConfig::default(on_log? : (String) -> Unit) -> ServerConfig {
+/// 返回默认监听配置（`127.0.0.1:18765`，路径 `/ahp`，自动生成随机访问令牌，默认允许 `vscode-file://vscode-app`、拒绝未列白名单的浏览器 Origin，默认关闭 wire-tap）。
+pub fn ServerConfig::default(
+  auth_token? : String,
+  on_log? : (String) -> Unit,
+) -> ServerConfig {
+  let resolved_token = match auth_token {
+    Some(tok) if tok.length() > 0 => tok
+    _ => generate_auth_token()
+  }
   ServerConfig::{
     host: "127.0.0.1",
     port: default_port,
     ws_path: default_ws_path,
-    auth_token: None,
+    auth_token: resolved_token,
     allowed_origins: [default_vscode_origin],
     wire_tap: false,
     on_log,
@@ -98,9 +106,11 @@ fn is_origin_allowed(
 fn is_authorized(
   req : @http.Request,
   query : String?,
-  expected_token : String?,
+  expected_token : String,
 ) -> Bool {
-  guard expected_token is Some(expected) else { return true }
+  if expected_token.length() == 0 {
+    return false
+  }
   let header_key = @http.CaseInsensitiveString("authorization")
   let provided : String? = match req.headers.get(header_key) {
     Some(val) if val.has_prefix("Bearer ") => Some(val[7:].to_owned())
@@ -116,7 +126,7 @@ fn is_authorized(
       }
   }
   match provided {
-    Some(actual) => constant_time_eq(actual, expected)
+    Some(actual) => constant_time_eq(actual, expected_token)
     None => false
   }
 }
@@ -132,18 +142,50 @@ struct AhpServer {
 
 ///|
 /// 绑定本地端口并创建 `AhpServer`（端口传 `0` 可由操作系统自动分配空闲端口）。
+/// 若 `config.auth_token` 为空串，自动生成密码学安全的随机令牌，不允许无令牌访问。
 pub async fn AhpServer::bind(
   config : ServerConfig,
   host : @ahp_host.AhpHost,
 ) -> AhpServer {
-  let addr = @socket.Addr::parse("\{config.host}:\{config.port}")
+  let effective_config = if config.auth_token.length() == 0 {
+    ServerConfig::{ ..config, auth_token: generate_auth_token() }
+  } else {
+    config
+  }
+  let addr = @socket.Addr::parse(
+    "\{effective_config.host}:\{effective_config.port}",
+  )
   let http_server = @http.Server::Server(addr, reuse_addr=true)
-  AhpServer::{ http_server, config, host, next_conn_id: 1 }
+  AhpServer::{ http_server, config: effective_config, host, next_conn_id: 1 }
 }
 
 ///|
 pub fn AhpServer::port(self : AhpServer) -> Int {
   self.http_server.addr.port()
+}
+
+///|
+/// 返回当前服务生效的访问令牌。
+pub fn AhpServer::auth_token(self : AhpServer) -> String {
+  self.config.auth_token
+}
+
+///|
+/// 返回已拼接 `?token=<token>` 的完整 WebSocket 连接 URL。
+pub fn AhpServer::ws_url(self : AhpServer) -> String {
+  append_token_to_url(
+    "ws://\{self.config.host}:\{self.port()}\{self.config.ws_path}",
+    self.config.auth_token,
+  )
+}
+
+///|
+/// 返回已拼接 `?token=<token>` 的 VS Code Remote Agent Host 地址（不含 `ws://` 前缀）。
+pub fn AhpServer::vscode_address(self : AhpServer) -> String {
+  append_token_to_url(
+    "\{self.config.host}:\{self.port()}\{self.config.ws_path}",
+    self.config.auth_token,
+  )
 }
 
 ///|
