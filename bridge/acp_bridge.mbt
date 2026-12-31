@@ -34,6 +34,7 @@ priv struct AcpBridge {
   command : String
   args : Array[String]
   auth_method : String?
+  connect_acp : ((@async.TaskGroup[Unit]) -> @acp.AcpClient)?
   strict_startup : Bool
   startup_timeout_ms : Int
   on_startup_stage : ((String) -> Unit)?
@@ -125,12 +126,16 @@ async fn AcpBridge::ensure_shared_acp(
   let started = @env.now().reinterpret_as_int64()
   self.report_stage("Starting \{self.command} \{self.args.join(" ")}...")
   self.log("[acp] spawning shared process: \{self.command} \{self.args.join(" ")}")
-  let client = @acp.AcpClient::spawn(
-    group,
-    self.command,
-    self.args,
-    on_stderr=line => self.log("[acp stderr] \{line.trim()}"),
-  )
+  let client = match self.connect_acp {
+    Some(connect) => connect(group)
+    None =>
+      @acp.AcpClient::spawn(
+        group,
+        self.command,
+        self.args,
+        on_stderr=line => self.log("[acp stderr] \{line.trim()}"),
+      )
+  }
   // 失败时仅终止子进程并关闭 stdin，让 `group` 内的 stdout/stderr 读循环自然收到 EOF 退出，
   // 避免在 `with_task_group` 内提前关闭读管道导致 Windows IOCP 死锁。
   errdefer client.terminate_process()
@@ -277,6 +282,7 @@ pub fn new_acp_host(
   display_name~ : String = "Antigravity",
   description~ : String = "Google Antigravity via ACP v1",
   auth_method? : String,
+  connect_acp? : (@async.TaskGroup[Unit]) -> @acp.AcpClient,
   default_directory? : String,
   allowed_roots? : Array[String],
   server_version~ : String = "0.1.0",
@@ -290,6 +296,7 @@ pub fn new_acp_host(
     command,
     args,
     auth_method,
+    connect_acp,
     strict_startup,
     startup_timeout_ms,
     on_startup_stage,

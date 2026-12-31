@@ -13,10 +13,11 @@ import {
 }
 
 import {
+  "fixpointofbeing/agy-ahp/acp",
   "fixpointofbeing/agy-ahp/ahp_ws",
+  "fixpointofbeing/agy-ahp/rpc",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
-  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
 } for "test"
 

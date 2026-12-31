@@ -47,6 +47,7 @@ async fn with_wb_harness(
     command: "mock-acp",
     args: [],
     auth_method: None,
+    connect_acp: None,
     strict_startup: false,
     startup_timeout_ms: 60_000,
     on_startup_stage: None,
