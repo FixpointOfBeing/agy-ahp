@@ -18,14 +18,14 @@ Starts a standalone custom MoonBit Agent listening on `127.0.0.1:18766/ahp` with
 moon run examples/custom_host
 ```
 
-Add `"address": "127.0.0.1:18766/ahp"` to VS Code `chat.remoteAgentHosts` and launch `code --agents` to chat with it directly.
+Add the printed tokenized address (`127.0.0.1:18766/ahp?token=<printed-token>`) to VS Code `chat.remoteAgentHosts` (or paste the printed `ws://...` URL into **Agents: Add Remote Agent Host...**) and launch `code --agents` to chat with it directly.
 
-## 3. Standalone Simulated ACP v1 Agent (`examples/fake_acp_agent.py`)
+## 3. Bridge Another ACP v1 Agent (`pi-acp`)
 
-If you do not have `agy` (Google Antigravity CLI) installed, you can test the full stdio **ACP v1 → WebSocket AHP 1.2.0** bridge with this zero-dependency Python 3 script:
+`agy-ahp` is not limited to `agy acp` — you can bridge any ACP v1 CLI agent such as `pi-acp` directly into VS Code Agents Window:
 
 ```bash
-moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py --provider demo-acp --name "Demo ACP Agent"
+moon run cmd/main -- --acp-cmd pi-acp --provider pi --name "Pi"
 ```
 
 ## 4. One-Command VS Code Agents Window Launcher (`examples/vscode_launch`)
@@ -39,15 +39,15 @@ moon run examples/vscode_launch -- /path/to/workspace
 # Offline Mock Host (no `agy` required)
 moon run examples/vscode_launch -- --mock /path/to/workspace
 
-# Simulated Python ACP agent
-moon run examples/vscode_launch -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py /path/to/workspace
+# Bridge pi-acp directly into VS Code Agents Window
+moon run examples/vscode_launch -- --acp-cmd pi-acp --provider pi --name "Pi" /path/to/workspace
 ```
 
 Pass `--user-data-dir <dir>` to reuse a persistent isolated profile, `--enable-skills` to re-enable VS Code skill bundling, or `--no-launch` to print the generated `settings.json` and launch command without spawning VS Code.
 
 ## 5. Built-in Offline Mock Mode (`--mock`)
 
-No external process or Python required:
+No external process required:
 
 ```bash
 moon run cmd/main -- --mock

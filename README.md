@@ -1,26 +1,26 @@
-# agy-ahp — Google Antigravity & ACP-to-AHP Bridge / Adapter (+ MoonBit AHP SDK)
+# agy-ahp — Google Antigravity & ACP-to-AHP Bridge + MoonBit AHP SDK
 
 [![CI](https://github.com/FixpointOfBeing/agy-ahp/actions/workflows/ci.yml/badge.svg)](https://github.com/FixpointOfBeing/agy-ahp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 English | [简体中文](README.zh-CN.md)
 
-**`agy-ahp`** is a lightweight, native **ACP-to-AHP bridge / adapter (adaptor) and gateway** plus a reusable **[Agent Host Protocol (AHP 1.2.0)](https://microsoft.github.io/agent-host-protocol/) SDK** written in [MoonBit](https://www.moonbitlang.com/). It lets **VS Code Agents Window** (`code --agents`, via `chat.remoteAgentHosts`) connect directly to **Google Antigravity** (`agy acp`) or any [Agent Client Protocol (ACP v1)](https://agentclientprotocol.com/) coding agent:
+**`agy-ahp`** is a lightweight, native **ACP-to-AHP bridge** and reusable **[Agent Host Protocol](https://microsoft.github.io/agent-host-protocol/) 1.2.0 SDK** written in [MoonBit](https://www.moonbitlang.com/). It lets **VS Code Agents Window** connect directly to **Google Antigravity** or any other [Agent Client Protocol](https://agentclientprotocol.com/) v1 coding agent:
 
-1. **Ready-to-run `agy-ahp` Bridge / Adapter Server**: Native single-file executable (zero Node.js / Python runtime required) translating stdio **ACP v1** (`agy acp`) into WebSocket **AHP 1.2.0** with streaming chat, reasoning, tool approvals, model & mode switching, and read-only workspace browsing.
-2. **Reusable MoonBit AHP 1.2.0 SDK (`ahp` · `ahp_client` · `ahp_host` · `ahp_ws`)**: Transport-agnostic wire types, pure reducers, async Client SDK, async Host SDK (`TurnContext`), and WebSocket adapter — modeled after the official Rust (`ahp-types` · `ahp` · `ahp-ws`) SDK so third-party MoonBit projects can easily build custom AHP clients or agent hosts.
+1. **Ready-to-run `agy-ahp` Bridge Server**: Compiles to a single native executable with zero Node.js or Python runtime dependencies. It translates stdio **ACP v1** into WebSocket **AHP 1.2.0** with streaming chat, reasoning, tool approvals, model and mode switching, and read-only workspace browsing.
+2. **Reusable MoonBit AHP 1.2.0 SDK**: Clean modular design providing zero-I/O protocol types and state reducers, transport-agnostic async Client and Host SDKs, and a WebSocket adapter so MoonBit projects can easily build custom AHP clients or agent hosts.
 
 ## Why `agy-ahp`?
 
-- **Use Google Antigravity (`agy`) inside VS Code Agents Window**: `agy acp` speaks stdio ACP, while VS Code's multi-session Agents Window speaks WebSocket AHP. `agy-ahp` bridges the two protocols with ~115ms prewarmed session startup.
-- **Universal ACP → AHP Adapter / Bridge**: Works out of the box with `agy acp` and can wrap any other ACP v1 CLI coding agent via `--acp-cmd` / `--acp-arg`.
-- **First MoonBit SDK for Agent Host Protocol**: Provides both client and server (`AhpHost`) building blocks alongside official Rust, TypeScript, Go, Kotlin, Swift, and .NET AHP libraries.
+- **Use Google Antigravity inside VS Code Agents Window**: `agy acp` speaks stdio ACP, while VS Code's multi-session Agents Window speaks WebSocket AHP. `agy-ahp` bridges the two protocols with ~115ms prewarmed session startup.
+- **Universal ACP → AHP Bridge**: Works out of the box with `agy acp` and can wrap any other ACP v1 CLI coding agent via `--acp-cmd` and `--acp-arg`.
+- **First MoonBit SDK for Agent Host Protocol**: Provides both client and server building blocks alongside official TypeScript, Go, Kotlin, Swift, Rust, and .NET AHP libraries.
 
 ## Demos
 
-### 1. Real MoonBit Bugfix + Interactive Tool Approval (`agy acp` via `examples/vscode_launch`)
+### 1. Real MoonBit Bugfix + Interactive Tool Approval
 
-Antigravity reads the workspace, pops up VS Code's native tool confirmation card (`Allow` / `Deny`) before running `moon test`, fixes the off-by-one bug in `lib.mbt`, and verifies all tests pass — with VS Code's native **`1M`** context window meter enabled via `SessionModelInfo.maxContextWindow`.
+Antigravity reads the workspace, pops up VS Code's native `Allow` / `Deny` tool confirmation card before running `moon test`, fixes the off-by-one bug in `lib.mbt`, and verifies all tests pass — with VS Code's native **`1M`** context window meter enabled.
 
 ![Real MoonBit bugfix and tool approval demo](docs/media/05-real-bugfix-demo.gif)
 
@@ -28,64 +28,77 @@ Antigravity reads the workspace, pops up VS Code's native tool confirmation card
 
 ### 2. Built-in Zero-Token `/context` & `/quota` Commands
 
-Type `/context` to inspect the live conversation context window usage (`used / size` + cumulative tokens) or `/quota` (alias `/usage`) to query Google Antigravity's Weekly & 5-Hour remaining limits via `agy usage --json` without spending any LLM tokens.
+Type `/context` to inspect live context window usage and cumulative token counts, or type `/quota` or `/usage` to check Google Antigravity's Weekly and 5-Hour remaining limits without spending any model tokens.
 
 ![Built-in /context and /quota commands demo](docs/media/06-config-context-quota-demo.gif)
 
 [Full HD MP4](docs/media/06-config-context-quota-demo.mp4) · [`/context` Screenshot](docs/media/06-slash-context.png) · [`/quota` Screenshot](docs/media/06-slash-quota.png)
 
-### 3. Google Antigravity Model Directory (8 Real Models) & Workspace Chat
+### 3. Google Antigravity Model Directory & Workspace Chat
+
+Browse and switch across all 8 Antigravity models directly inside VS Code Agents Window.
 
 ![Google Antigravity model picker and workspace chat demo](docs/media/04-agy-acp-demo.gif)
 
 [Full HD MP4](docs/media/04-agy-acp-demo.mp4) · [Model Picker Screenshot](docs/media/04-agy-acp-models.png) · [Chat Screenshot](docs/media/04-agy-acp-chat.png)
 
-### 4. Custom MoonBit AHP Host + Interactive Tool Approval (`examples/custom_host`)
+### 4. Custom MoonBit AHP Host + Interactive Tool Approval
 
-Build a standalone custom agent in ~50 lines of MoonBit using `@ahp_host.AhpHost` and connect it directly to VS Code Agents Window.
+Build a standalone custom agent in ~50 lines of MoonBit using `@ahp_host.AhpHost` and connect it directly to VS Code Agents Window — see `examples/custom_host`.
 
 ![Custom MoonBit AHP Host interactive tool approval demo](docs/media/03-custom-host-tool-approval.gif)
 
 [Full HD MP4](docs/media/03-custom-host-tool-approval.mp4) · [Approval Card Screenshot](docs/media/03-custom-host-tool-approval.png) · [Approved Result Screenshot](docs/media/03-custom-host-approved.png)
 
+## Feature Matrix
+
+| Category | Capabilities |
+| :--- | :--- |
+| **ACP → AHP Bridge** | Native single-file executable with no Node.js or Python runtime required. Connects **VS Code Agents Window** over WebSocket AHP 1.2.0 to **Google Antigravity** or any ACP v1 CLI agent via `--acp-cmd`. Verifies authentication before opening the port and reuses a prewarmed shared process for ~115ms new-session startup. |
+| **Interactive Chat & Controls** | Live streaming Markdown replies and reasoning thoughts. Native VS Code `Allow` / `Deny` tool approval cards. Switch across all 8 Antigravity models with VS Code's native `1M` context-window meter, and change Thinking Level or Mode mid-conversation. Includes zero-token `/context` to inspect live context usage and `/quota` or `/usage` to check Weekly and 5-Hour remaining limits. |
+| **MoonBit AHP 1.2.0 SDK** | Modular 4-package SDK covering `ahp`, `ahp_client`, `ahp_host`, and `ahp_ws`. Provides zero-I/O typed protocol models and state reducers, transport-agnostic async Client and Host APIs, standalone JSON-RPC 2.0 framing in `rpc/`, and a WebSocket client/server adapter with `/healthz` and `/ahp` endpoints. |
+| **Protocol Scope: Supported** | `ping`, `initialize` version negotiation, `reconnect` snapshot recovery, `subscribe` / `unsubscribe` with graceful fallback when clients request flow control, `listSessions`, `createSession`, `disposeSession`, `fetchTurns`, `resolveSessionConfig`, read-only workspace browsing via `resourceResolve` / `resourceList` / `resourceRead`, and `dispatchAction` for `chat/turnStarted`, `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/draftChanged`, `chat/isReadChanged`, `chat/configChanged`, `session/configChanged`, `session/titleChanged`, `session/activeClientSet`, `session/isReadChanged`, `session/isArchivedChanged`, and `root/configChanged`. |
+| **Protocol Scope: Out of Scope** | Unsupported features return standard JSON-RPC errors where applicable: persistent SQLite session storage and replay buffer, writable filesystem APIs and file watchers, Git changesets, remote terminals, and windowed flow control. |
+| **Local Security & Reliability** | Listens on localhost `127.0.0.1:18765` by default. Enforces mandatory token authentication by auto-generating a random token on startup and appending it to the URL. Strictly limits file browsing to allowed workspace folders and blocks symbolic links pointing outside them. Rejects unauthorized browser tabs from connecting to the local WebSocket, hides raw prompt and tool traffic from terminal logs unless `--verbose` is set, isolates per-connection errors, and guards broadcasts and approvals with timeouts. |
+| **Cross-Platform & Examples** | Native Linux, macOS, and Windows support verified by 3-OS CI. Includes ready-to-run examples: `client_demo` for an end-to-end client walkthrough, `custom_host` for a custom MoonBit agent with tool approval, `vscode_launch` for one-command VS Code Agents Window startup, and direct bridging to third-party ACP agents such as `pi-acp`. |
+
 ## Architecture & Package Layout
 
 ```text
 VS Code Agents Window / AHP Client
-        │  JSON-RPC 2.0 over WebSocket (ws://127.0.0.1:18765/ahp)
+        │  JSON-RPC 2.0 over WebSocket (ws://127.0.0.1:18765/ahp?token=...)
         ▼
   agy-ahp (MoonBit)
-    ├── ahp/          Zero-I/O AHP 1.2.0 wire types (to_json + from_json), error codes, SemVer & pure reducers
+    ├── ahp/          Zero-I/O AHP 1.2.0 wire types, error codes, SemVer negotiation & pure reducers
     ├── ahp_client/   Transport-agnostic async AHP Client SDK
-    ├── ahp_host/     Transport-agnostic async AHP Host SDK (custom Agent TurnContext, broadcast & resource APIs)
-    ├── ahp_ws/       WebSocket transport adapter (with_ws_client dialer + AhpServer HTTP /healthz & WS /ahp)
-    ├── rpc/          Socket-free JSON-RPC 2.0 Endpoint over @peer.Frames (memory / stdio lines / custom frames)
-    ├── acp/          Generic ACP v1 stdio NDJSON client with bidirectional permission requests
-    ├── bridge/       ACP v1 -> AhpHost adapter (prewarmed shared ACP process & multi-session multiplexing)
-    └── cmd/main/     CLI executable entry point (defaults to `agy acp` on 127.0.0.1:18765)
+    ├── ahp_host/     Transport-agnostic async AHP Host SDK with TurnContext, broadcast & resource APIs
+    ├── ahp_ws/       WebSocket adapter: client dialer + AhpServer with /healthz & /ahp endpoints
+    ├── rpc/          Socket-free JSON-RPC 2.0 Endpoint over memory, stdio lines, or custom frames
+    ├── acp/          Generic ACP v1 stdio NDJSON client with tool permission requests
+    ├── bridge/       ACP v1 -> AhpHost adapter with prewarmed shared ACP process & multi-session multiplexing
+    └── cmd/main/     CLI executable entry point, defaulting to `agy acp` on 127.0.0.1:18765
         │  JSON-RPC 2.0 over stdio NDJSON
         ▼
   agy acp (Google Antigravity / any ACP v1 coding agent)
 ```
 
-## Quick Install (`~/.local/bin/agy-ahp`)
+## Installation
 
 Prerequisites:
-- [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moonc >= 1.0.0-rc3`)
-- [Google Antigravity CLI](https://antigravity.google/) (`agy` on `$PATH`, signed in) — or any ACP v1 CLI agent (not needed for `--mock` or `examples/client_demo`)
-- `python3` / `python` *(optional, only required when running the simulated ACP subprocess E2E test in `moon test` or `examples/fake_acp_agent.py`; not needed at runtime)*
+- [MoonBit toolchain](https://www.moonbitlang.com/download/) with `moonc >= 1.0.0-rc3`.
+- [Google Antigravity CLI](https://antigravity.google/) signed in with `agy` on `$PATH`, or any ACP v1 CLI agent such as `pi-acp`. Not needed for `--mock` or `examples/client_demo`.
 
-Build and install to `~/.local/bin/agy-ahp` in one step:
+Add the SDK library to an existing MoonBit module:
 
 ```bash
-./install.sh
+moon add fixpointofbeing/agy-ahp
 ```
 
-Or check, test, and build manually:
+Or build the standalone native bridge binary from source:
 
 ```bash
-moon check --deny-warn
-moon test
+git clone https://github.com/FixpointOfBeing/agy-ahp.git
+cd agy-ahp
 moon build --release cmd/main
 ```
 
@@ -93,7 +106,7 @@ moon build --release cmd/main
 
 ### 1. Start the Bridge Server
 
-Default mode listens on **`127.0.0.1:18765/ahp`** and prewarms `agy acp` in the background:
+By default, `agy-ahp` authenticates `agy acp`, binds to **`127.0.0.1:18765/ahp`**, generates a fresh random access token, and prints the ready-to-use URL `ws://127.0.0.1:18765/ahp?token=<token>`:
 
 ```bash
 agy-ahp
@@ -102,19 +115,19 @@ agy-ahp
 Common options:
 
 ```bash
-# Custom port and Bearer / ?token= authentication
-agy-ahp --port 18766 --token my-secret
+# Custom listen port
+agy-ahp --port 18766
 
-# Built-in offline streaming Mock Host (no external subprocess spawned)
+# Built-in offline streaming Mock Host without spawning an external agent
 agy-ahp --mock
 
 # Bridge any other ACP v1 coding agent
 agy-ahp --acp-cmd my-acp-agent --acp-arg --stdio --provider my-agent --name "My ACP Agent"
 
-# Allow browsing an additional workspace directory (repeatable; defaults to cwd)
+# Allow read-only browsing of additional workspace directories
 agy-ahp --allow-dir ~/Workspace/project-a --allow-dir ~/Workspace/project-b
 
-# Enable raw JSON-RPC wire-tap logs for protocol debugging (off by default)
+# Enable raw JSON-RPC frame logs for protocol debugging
 agy-ahp --verbose
 
 # Disable lifecycle logs as well
@@ -124,40 +137,48 @@ agy-ahp --quiet
 | Flag | Default | Description |
 |---|---|---|
 | `--host <addr>` | `127.0.0.1` | TCP bind address |
-| `--port <port>` | `18765` | TCP listen port (`0` selects an ephemeral port) |
+| `--port <port>` | `18765` | TCP listen port; pass `0` to pick any free port automatically |
 | `--path <path>` | `/ahp` | WebSocket endpoint path |
-| `--token <token>` | *(none)* | Optional auth token (`Authorization: Bearer <token>`, `?token=<token>`, or VS Code `?tkn=<token>`, constant-time check) |
-| `--allow-dir <path>` | *(current working dir)* | Repeatable workspace root allowed for `resource*` APIs (symlink-safe `realpath` check) |
-| `--allow-origin <url>` | `vscode-file://vscode-app` | Repeatable extra WebSocket `Origin` allowlist (VS Code Agents Window's Electron origin and originless native clients are allowed by default) |
-| `--acp-cmd <cmd>` | `agy` | ACP v1 agent executable |
-| `--acp-arg <arg>` | `acp` *(when `--acp-cmd` is default)* | Repeatable argument passed to the ACP executable |
-| `--auth-method <id>` | *(first advertised)* | Explicit ACP `authenticate` `methodId` |
+| `--allow-dir <path>` | Current working dir | Workspace root allowed for read-only file browsing; can be passed multiple times |
+| `--allow-origin <url>` | `vscode-file://vscode-app` | Extra WebSocket `Origin` allowed to connect; can be passed multiple times |
+| `--acp-cmd <cmd>` | `agy` | ACP v1 agent executable to launch |
+| `--acp-arg <arg>` | `acp` for default `agy` | Argument passed to the ACP executable; can be passed multiple times |
+| `--auth-method <id>` | First advertised method | Explicit ACP authentication method ID when an upstream agent advertises multiple methods |
 | `--provider <id>` | `antigravity` | AHP agent provider identifier |
-| `--name <name>` | `Antigravity` | AHP agent display name shown in VS Code |
-| `--mock` | `false` | Run built-in streaming Mock Host instead of spawning an ACP subprocess |
-| `--verbose` | `false` | Enable raw JSON-RPC wire-tap frame logs (off by default to avoid logging prompts/tool data) |
-| `--quiet` | `false` | Disable lifecycle logs as well |
+| `--name <name>` | `Antigravity` | Agent display name shown in VS Code |
+| `--mock` | `false` | Run built-in offline streaming Mock Host instead of spawning an ACP subprocess |
+| `--verbose` | `false` | Print raw JSON-RPC frames to stdout for protocol debugging; off by default |
+| `--quiet` | `false` | Disable connection and session lifecycle logs |
 | `-h`, `--help` | — | Print usage information |
 
-### Security Model (Local Trust Boundary)
+### Security Model
 
-- **Loopback-only by default**: Listens on `127.0.0.1:18765`. If binding to a non-loopback address or sharing the host, always set `--token` and prefer `Authorization: Bearer <token>` over `?token=` (query strings may appear in proxy logs).
-- **Workspace confinement**: `resourceResolve`, `resourceList`, and `resourceRead` resolve symlinks via `realpath` and reject any path outside the configured `--allow-dir` roots (default: the server's startup working directory) with `-32009 PermissionDenied`. Untrusted clients cannot expand allowed roots via `createSession.workingDirectories`.
-- **Cross-Site WebSocket Hijacking (CSWSH) defense**: Any WebSocket handshake carrying an `Origin` header outside the allowlist is rejected with `403 Forbidden` (and logged), blocking arbitrary browser tabs (`http://` / `https://` / `null`) from driving the local bridge while allowing VS Code Agents Window (`vscode-file://vscode-app`) and originless native/CLI clients out of the box.
-- **No accidental prompt/secret logging**: Raw JSON-RPC frame wire-tapping is disabled by default; pass `--verbose` only when actively debugging wire traffic.
+- **Mandatory token authentication**: Every WebSocket connection must present a valid token, or it is rejected with `401 Unauthorized`. A fresh 192-bit URL-safe random token is generated on every startup and appended to the printed URL; tokens are never passed via CLI flags so they cannot leak into process lists or shell history. The server accepts `Authorization: Bearer <token>`, `?token=<token>`, and VS Code's `?tkn=<token>`.
+- **Localhost-only by default**: Binds only to `127.0.0.1:18765` unless `--host` is explicitly changed.
+- **Strict workspace confinement**: File-browsing APIs resolve symbolic links to their real physical path before checking that the target stays inside the `--allow-dir` roots, rejecting anything outside with `PermissionDenied`. Connected clients cannot expand allowed directories on their own.
+- **Browser origin protection**: WebSocket handshakes carrying an `Origin` header outside the allowlist are rejected with `403 Forbidden` and logged, stopping arbitrary web pages in your browser from connecting to the local bridge while allowing VS Code Agents Window and native CLI clients out of the box.
+- **No accidental prompt logging**: Raw JSON-RPC frame logging is disabled by default so prompts and tool outputs are not printed to the terminal unless you pass `--verbose`.
 
 ### 2. Configure VS Code
 
-Add the remote agent host to your VS Code `settings.json` (include `"connectionToken": "my-secret"` if `--token` was set):
+Copy the tokenized address printed by `agy-ahp`, such as `127.0.0.1:18765/ahp?token=<printed-token>`, into your VS Code `settings.json` — or run **Agents: Add Remote Agent Host...** in VS Code and paste the printed `ws://...` URL directly.
+
+We also recommend disabling VS Code's local skills scan by setting both `chat.useAgentSkills` and the default `$HOME` entries in `chat.agentSkillsLocations` to `false`. This prevents large skill folders under `$HOME` from slowing down initial session startup, while `agy acp` still loads its own native skills independently:
 
 ```json
 {
   "chat.remoteAgentHosts": [
     {
-      "address": "127.0.0.1:18765/ahp",
+      "address": "127.0.0.1:18765/ahp?token=<printed-token>",
       "name": "Antigravity (agy-ahp)"
     }
-  ]
+  ],
+  "chat.useAgentSkills": false,
+  "chat.agentSkillsLocations": {
+    "~/.copilot/skills": false,
+    "~/.agents/skills": false,
+    "~/.claude/skills": false
+  }
 }
 ```
 
@@ -186,7 +207,7 @@ Add the module to your MoonBit project:
 moon add fixpointofbeing/agy-ahp
 ```
 
-### Writing a Custom AHP Host (Server)
+### Writing a Custom AHP Host
 
 Import `fixpointofbeing/agy-ahp/ahp_host` and `fixpointofbeing/agy-ahp/ahp_ws` to expose your own MoonBit agent to VS Code Agents Window in ~15 lines:
 
@@ -203,21 +224,22 @@ async fn main {
     },
   )
   let server = @ahp_ws.AhpServer::bind(@ahp_ws.ServerConfig::default(), host)
+  println("Listening on \{server.ws_url()}")
   server.run()
 }
 ```
 
-`TurnContext` also supports interactive tool permission dialogs (`ctx.request_tool_approval(...)`), auto-running tools (`ctx.mark_tool_running(...)` / `ctx.complete_tool(...)`), dynamic title updates (`ctx.set_title(...)`), and cancellation checks (`ctx.is_active()`).
+`TurnContext` also supports interactive tool permission dialogs via `ctx.request_tool_approval`, auto-running tool status updates via `ctx.mark_tool_running` and `ctx.complete_tool`, dynamic session title updates via `ctx.set_title`, and cancellation checks via `ctx.is_active`.
 
 ### Writing an AHP Client
 
-Import `fixpointofbeing/agy-ahp/ahp`, `fixpointofbeing/agy-ahp/ahp_client`, and `fixpointofbeing/agy-ahp/ahp_ws` (or use `AhpClient::from_endpoint` over any custom `@peer.Frames` transport):
+Import `fixpointofbeing/agy-ahp/ahp`, `fixpointofbeing/agy-ahp/ahp_client`, and `fixpointofbeing/agy-ahp/ahp_ws` to connect over WebSocket, or use `AhpClient::from_endpoint` over any custom frame transport:
 
 ```moonbit
 async fn run_client() -> Unit {
   let actions : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(kind=Unbounded)
   @ahp_ws.with_ws_client(
-    "ws://127.0.0.1:18765/ahp",
+    "ws://127.0.0.1:18765/ahp?token=<printed-token>",
     on_action=env => { let _ = actions.try_put(env) },
     async fn(client) {
       let _ = client.initialize()
@@ -246,54 +268,24 @@ async fn run_client() -> Unit {
 
 ## Runnable Examples
 
-See [`examples/README.md`](examples/README.md) for standalone reproducible demos (no `agy` installation required for demos 1–3):
+See [`examples/README.md`](examples/README.md) for standalone reproducible demos — demos 1 and 2 work completely offline without `agy`:
 
 ```bash
 # 1. Self-contained WebSocket Client + custom AhpHost end-to-end streaming demo
 moon run examples/client_demo
 
-# 2. Custom MoonBit AHP Host on 127.0.0.1:18766/ahp (with interactive tool approval)
+# 2. Custom MoonBit AHP Host on 127.0.0.1:18766/ahp with interactive tool approval
 moon run examples/custom_host
 
-# 3. Full ACP v1 -> AHP 1.2.0 bridge backed by a minimal standalone Python ACP script
-moon run cmd/main -- --acp-cmd python3 --acp-arg examples/fake_acp_agent.py
+# 3. Bridge another ACP v1 CLI agent such as pi-acp into VS Code Agents Window
+moon run cmd/main -- --acp-cmd pi-acp --provider pi --name "Pi"
 
-# 4. One-command launcher: starts agy-ahp + opens VS Code Agents Window on a workspace
-#    (uses an isolated --user-data-dir, skips Copilot welcome modal, disables $HOME skills scan)
+# 4. One-command launcher: starts agy-ahp and opens VS Code Agents Window on a workspace
+#    Automatically uses an isolated profile, skips the welcome modal, and disables local skills scan
 moon run examples/vscode_launch -- /path/to/workspace
 ```
 
-Additional screenshots: [`client_demo` Terminal](docs/media/01-client-demo.png) · [`fake_acp_agent.py` in VS Code](docs/media/02-fake-acp-agent-vscode.png).
-
-### Built-in Bridge Slash Commands (Zero LLM Tokens)
-
-When connected to the ACP bridge in VS Code Agents Window, you can also send:
-- `/context` — Displays current model, context window progress bar (`used / size`), and cumulative input/output tokens.
-- `/quota` (or `/usage`) — Queries `agy usage --json` and renders a Markdown table of Weekly and 5-Hour remaining limits with reset times.
-
-## Protocol Scope
-
-- **Supported**: `ping`, `initialize` (SemVer negotiation), `reconnect` (snapshot recovery), `subscribe` (with graceful fallback to ordinary delivery on `flowControl` offers), `unsubscribe`, `listSessions`, `createSession`, `disposeSession`, `fetchTurns`, `resolveSessionConfig`, `resourceResolve`, `resourceList`, `resourceRead`, `SessionModelInfo.maxContextWindow`, `dispatchAction` (`chat/turnStarted`, `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/draftChanged`, `chat/isReadChanged`, `chat/configChanged`, `session/configChanged`, `session/titleChanged`, `session/activeClientSet`, `session/isReadChanged`, `session/isArchivedChanged`, `root/configChanged`).
-- **Out of scope (returns standard JSON-RPC errors where applicable)**: persistent SQLite session storage & replay buffer, writable filesystem APIs & file watchers, Git changesets, remote terminals, and windowed flow control.
-
-## Troubleshooting
-
-- **First message in VS Code Agents Window spins for 30–90s before starting**:
-  Before sending `createSession` to any Remote Agent Host, VS Code Agents Window scans `~/.copilot/skills`, `~/.agents/skills`, and `~/.claude/skills` (even when using a separate `--user-data-dir`) and bundles all enabled skill files into a virtual `vscode-synced-customization` package. If one of those skill folders contains thousands of files (for example, a large local wiki/docs skill), the VS Code renderer will stall while hashing and copying every file.
-  **Fix**: Disable the heavy skill in Agents Window (**Customizations → Skills**), or disable both `chat.useAgentSkills` and the `$HOME` entries in `chat.agentSkillsLocations` in `settings.json` (setting `chat.useAgentSkills: false` alone does not stop the Customizations scanner from walking default skill directories; `agy acp` still loads its own native skills independently):
-  ```json
-  {
-    "chat.useAgentSkills": false,
-    "chat.agentSkillsLocations": {
-      "~/.copilot/skills": false,
-      "~/.agents/skills": false,
-      "~/.claude/skills": false
-    }
-  }
-  ```
-  *(Or launch via `moon run examples/vscode_launch -- /path/to/workspace`, which writes these settings automatically and passes `--skip-sessions-welcome`.)*
-- **Slow initial connect in huge build directories**:
-  When `--verbose` is enabled, redirect logs outside the workspace (e.g., `stdbuf -oL agy-ahp --verbose > /tmp/agy-ahp.log 2>&1`) so continuous log writes do not trigger repeated Git refreshes in VS Code.
+Additional screenshot: [`client_demo` Terminal](docs/media/01-client-demo.png).
 
 ## License
 
