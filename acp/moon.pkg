@@ -1,7 +1,7 @@
 // Generic ACP v1 client over stdio NDJSON (reusing rpc::Endpoint::from_lines).
 
 import {
-  "fixpointofbeing/agy-ahp/rpc",
+  "FixpointOfBeing/agy-ahp/rpc",
   "moonbitlang/async",
   "moonbitlang/async/process",
 }

@@ -1,13 +1,13 @@
 // Transport-agnostic AHP 1.2.0 async client SDK (no WebSocket or OS socket dependency).
 
 import {
-  "fixpointofbeing/agy-ahp/ahp",
-  "fixpointofbeing/agy-ahp/rpc",
+  "FixpointOfBeing/agy-ahp/ahp",
+  "FixpointOfBeing/agy-ahp/rpc",
   "moonbitlang/core/env",
 }
 
 import {
-  "fixpointofbeing/agy-ahp/ahp_host",
+  "FixpointOfBeing/agy-ahp/ahp_host",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
 } for "test"

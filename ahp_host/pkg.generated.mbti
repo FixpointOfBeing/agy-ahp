@@ -1,9 +1,9 @@
 // Generated file, DON'T EDIT IT
-package "fixpointofbeing/agy-ahp/ahp_host"
+package "FixpointOfBeing/agy-ahp/ahp_host"
 
 import {
-  "fixpointofbeing/agy-ahp/ahp",
-  "fixpointofbeing/agy-ahp/rpc",
+  "FixpointOfBeing/agy-ahp/ahp",
+  "FixpointOfBeing/agy-ahp/rpc",
   "moonbitlang/async",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",

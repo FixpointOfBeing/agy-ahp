@@ -108,7 +108,7 @@ Prerequisites:
 Add the SDK library to an existing MoonBit module:
 
 ```bash
-moon add fixpointofbeing/agy-ahp
+moon add FixpointOfBeing/agy-ahp
 ```
 
 Or build the standalone native bridge binary from source:
@@ -221,12 +221,12 @@ curl http://127.0.0.1:18765/healthz
 Add the module to your MoonBit project:
 
 ```bash
-moon add fixpointofbeing/agy-ahp
+moon add FixpointOfBeing/agy-ahp
 ```
 
 ### Writing a Custom AHP Host
 
-Import `fixpointofbeing/agy-ahp/ahp_host` and `fixpointofbeing/agy-ahp/ahp_ws` to expose your own MoonBit agent to VS Code Agents Window in ~15 lines:
+Import `FixpointOfBeing/agy-ahp/ahp_host` and `FixpointOfBeing/agy-ahp/ahp_ws` to expose your own MoonBit agent to VS Code Agents Window in ~15 lines:
 
 ```moonbit
 async fn main {
@@ -250,7 +250,7 @@ async fn main {
 
 ### Writing an AHP Client
 
-Import `fixpointofbeing/agy-ahp/ahp`, `fixpointofbeing/agy-ahp/ahp_client`, and `fixpointofbeing/agy-ahp/ahp_ws` to connect over WebSocket, or use `AhpClient::from_endpoint` over any custom frame transport:
+Import `FixpointOfBeing/agy-ahp/ahp`, `FixpointOfBeing/agy-ahp/ahp_client`, and `FixpointOfBeing/agy-ahp/ahp_ws` to connect over WebSocket, or use `AhpClient::from_endpoint` over any custom frame transport:
 
 ```moonbit
 async fn run_client() -> Unit {

@@ -2,10 +2,10 @@
 // connected to a target workspace with an isolated profile (skills bundling disabled by default).
 
 import {
-  "fixpointofbeing/agy-ahp/ahp",
-  "fixpointofbeing/agy-ahp/ahp_host",
-  "fixpointofbeing/agy-ahp/ahp_ws",
-  "fixpointofbeing/agy-ahp/bridge",
+  "FixpointOfBeing/agy-ahp/ahp",
+  "FixpointOfBeing/agy-ahp/ahp_host",
+  "FixpointOfBeing/agy-ahp/ahp_ws",
+  "FixpointOfBeing/agy-ahp/bridge",
   "moonbitlang/async",
   "moonbitlang/async/fs",
   "moonbitlang/async/process",

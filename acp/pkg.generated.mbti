@@ -1,8 +1,8 @@
 // Generated file, DON'T EDIT IT
-package "fixpointofbeing/agy-ahp/acp"
+package "FixpointOfBeing/agy-ahp/acp"
 
 import {
-  "fixpointofbeing/agy-ahp/rpc",
+  "FixpointOfBeing/agy-ahp/rpc",
   "moonbitlang/async",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",

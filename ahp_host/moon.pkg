@@ -1,8 +1,8 @@
 // Transport-agnostic AHP 1.2.0 Host SDK (state engine, multi-client broadcast, TurnContext, and read-only workspace resources).
 
 import {
-  "fixpointofbeing/agy-ahp/ahp",
-  "fixpointofbeing/agy-ahp/rpc",
+  "FixpointOfBeing/agy-ahp/ahp",
+  "FixpointOfBeing/agy-ahp/rpc",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/async/fs",
@@ -12,7 +12,7 @@ import {
 }
 
 import {
-  "fixpointofbeing/agy-ahp/ahp_client",
+  "FixpointOfBeing/agy-ahp/ahp_client",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/core/env",

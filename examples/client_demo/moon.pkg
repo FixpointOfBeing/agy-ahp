@@ -1,11 +1,11 @@
 // End-to-end real ACP-to-AHP client demo over loopback WebSocket.
 
 import {
-  "fixpointofbeing/agy-ahp/ahp",
-  "fixpointofbeing/agy-ahp/ahp_client",
-  "fixpointofbeing/agy-ahp/ahp_host",
-  "fixpointofbeing/agy-ahp/ahp_ws",
-  "fixpointofbeing/agy-ahp/bridge",
+  "FixpointOfBeing/agy-ahp/ahp",
+  "FixpointOfBeing/agy-ahp/ahp_client",
+  "FixpointOfBeing/agy-ahp/ahp_host",
+  "FixpointOfBeing/agy-ahp/ahp_ws",
+  "FixpointOfBeing/agy-ahp/bridge",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/async/fs",

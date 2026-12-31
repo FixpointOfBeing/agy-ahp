@@ -1,10 +1,10 @@
 // ACP v1 -> AHP 1.2.0 bridge adapter built on top of `ahp_host` and `acp`.
 
 import {
-  "fixpointofbeing/agy-ahp/acp",
-  "fixpointofbeing/agy-ahp/ahp",
-  "fixpointofbeing/agy-ahp/ahp_host",
-  "fixpointofbeing/agy-ahp/rpc",
+  "FixpointOfBeing/agy-ahp/acp",
+  "FixpointOfBeing/agy-ahp/ahp",
+  "FixpointOfBeing/agy-ahp/ahp_host",
+  "FixpointOfBeing/agy-ahp/rpc",
   "moonbitlang/async",
   "moonbitlang/async/process",
   "moonbitlang/core/env",
@@ -13,15 +13,15 @@ import {
 }
 
 import {
-  "fixpointofbeing/agy-ahp/acp",
-  "fixpointofbeing/agy-ahp/ahp_ws",
-  "fixpointofbeing/agy-ahp/rpc",
+  "FixpointOfBeing/agy-ahp/acp",
+  "FixpointOfBeing/agy-ahp/ahp_ws",
+  "FixpointOfBeing/agy-ahp/rpc",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/core/env",
 } for "test"
 
 import {
-  "fixpointofbeing/agy-ahp/ahp_client",
+  "FixpointOfBeing/agy-ahp/ahp_client",
   "moonbitlang/async/aqueue",
 } for "wbtest"

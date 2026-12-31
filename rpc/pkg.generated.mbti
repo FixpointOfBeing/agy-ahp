@@ -1,5 +1,5 @@
 // Generated file, DON'T EDIT IT
-package "fixpointofbeing/agy-ahp/rpc"
+package "FixpointOfBeing/agy-ahp/rpc"
 
 import {
   "moonbitlang/async/aqueue",

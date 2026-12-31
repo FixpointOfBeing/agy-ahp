@@ -1,8 +1,8 @@
 // Minimal custom AHP 1.2.0 Host server built with the MoonBit SDK.
 
 import {
-  "fixpointofbeing/agy-ahp/ahp_host",
-  "fixpointofbeing/agy-ahp/ahp_ws",
+  "FixpointOfBeing/agy-ahp/ahp_host",
+  "FixpointOfBeing/agy-ahp/ahp_ws",
 }
 
 supported_targets = "+native"

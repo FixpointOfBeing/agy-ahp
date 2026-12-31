@@ -108,7 +108,7 @@ VS Code Agents Window / AHP Client
 在已有 MoonBit 项目中引入 SDK 依赖：
 
 ```bash
-moon add fixpointofbeing/agy-ahp
+moon add FixpointOfBeing/agy-ahp
 ```
 
 或从源码编译原生单文件桥接服务：
@@ -221,12 +221,12 @@ curl http://127.0.0.1:18765/healthz
 在其他 MoonBit 项目中引入依赖：
 
 ```bash
-moon add fixpointofbeing/agy-ahp
+moon add FixpointOfBeing/agy-ahp
 ```
 
 ### 编写自定义 AHP Host
 
-引入 `fixpointofbeing/agy-ahp/ahp_host` 与 `fixpointofbeing/agy-ahp/ahp_ws`，约 15 行代码即可将你自己的 MoonBit Agent 暴露给 VS Code Agents 窗口：
+引入 `FixpointOfBeing/agy-ahp/ahp_host` 与 `FixpointOfBeing/agy-ahp/ahp_ws`，约 15 行代码即可将你自己的 MoonBit Agent 暴露给 VS Code Agents 窗口：
 
 ```moonbit
 async fn main {
@@ -250,7 +250,7 @@ async fn main {
 
 ### 编写 AHP Client
 
-引入 `fixpointofbeing/agy-ahp/ahp`、`fixpointofbeing/agy-ahp/ahp_client` 与 `fixpointofbeing/agy-ahp/ahp_ws` 通过 WebSocket 连接服务端，也可通过 `AhpClient::from_endpoint` 运行在内存通道或自定义帧流上：
+引入 `FixpointOfBeing/agy-ahp/ahp`、`FixpointOfBeing/agy-ahp/ahp_client` 与 `FixpointOfBeing/agy-ahp/ahp_ws` 通过 WebSocket 连接服务端，也可通过 `AhpClient::from_endpoint` 运行在内存通道或自定义帧流上：
 
 ```moonbit
 async fn run_client() -> Unit {

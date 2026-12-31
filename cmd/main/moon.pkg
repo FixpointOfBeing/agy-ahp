@@ -1,10 +1,10 @@
 // CLI entrypoint for agy-ahp (ACP v1 to AHP 1.2.0 WebSocket bridge).
 
 import {
-  "fixpointofbeing/agy-ahp/ahp",
-  "fixpointofbeing/agy-ahp/ahp_host",
-  "fixpointofbeing/agy-ahp/ahp_ws",
-  "fixpointofbeing/agy-ahp/bridge",
+  "FixpointOfBeing/agy-ahp/ahp",
+  "FixpointOfBeing/agy-ahp/ahp_host",
+  "FixpointOfBeing/agy-ahp/ahp_ws",
+  "FixpointOfBeing/agy-ahp/bridge",
   "moonbitlang/async",
   "moonbitlang/async/stdio",
   "moonbitlang/core/env",

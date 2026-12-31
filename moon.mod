@@ -1,4 +1,4 @@
-name = "fixpointofbeing/agy-ahp"
+name = "FixpointOfBeing/agy-ahp"
 
 version = "0.1.0"
 
