@@ -143,12 +143,10 @@ async fn AcpBridge::route_acp_permission(
   if format_tool_json(req.raw_input) is Some(inp) {
     acp_sess.tool_inputs[req.tool_call_id] = inp
   }
-  let choices : Array[@ahp_host.PermissionChoice] = req.options.map(opt => {
-    @ahp_host.PermissionChoice::{
-      id: opt.option_id,
-      label: opt.name,
-      is_approve: opt.kind.has_prefix("allow"),
-    }
+  let choices : Array[@ahp_host.PermissionChoice] = req.options.map(opt => @ahp_host.PermissionChoice::{
+    id: opt.option_id,
+    label: opt.name,
+    is_approve: opt.kind.has_prefix("allow") || opt.kind.has_prefix("approve"),
   })
 
   let decision = ctx.request_tool_approval(
@@ -159,7 +157,8 @@ async fn AcpBridge::route_acp_permission(
     tool_input?=acp_sess.tool_inputs.get(req.tool_call_id),
   )
   match decision {
-    Approved(Some(id)) | Denied(Some(id)) => @acp.PermissionOutcome::Selected(id)
+    Approved(Some(id)) | Denied(Some(id)) =>
+      @acp.PermissionOutcome::Selected(id)
     _ => @acp.PermissionOutcome::Cancelled
   }
 }
@@ -193,9 +192,9 @@ async fn AcpBridge::run_turn(
   }
   self.switch_model_if_needed(acp_sess, req.model_id)
 
-  let prompt_result : Result[String, Error] = try {
-    Ok(acp_sess.client.prompt(acp_sess.acp_session_id, req.text))
-  } catch {
+  let prompt_result : Result[String, Error] = Ok(
+    acp_sess.client.prompt(acp_sess.acp_session_id, req.text),
+  ) catch {
     err => {
       if @async.is_being_cancelled() {
         raise err

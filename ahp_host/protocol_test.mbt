@@ -1,8 +1,6 @@
 ///|
 /// 在内存通道上启动一个 Mock `AhpHost`，供单元测试直接调用 AHP 方法。
-async fn with_mock_host(
-  test_body : async (@rpc.Endpoint) -> Unit,
-) -> Unit {
+async fn with_mock_host(test_body : async (@rpc.Endpoint) -> Unit) -> Unit {
   let cwd_uri = @ahp_host.path_to_file_uri(@env.current_dir().unwrap_or("."))
   let host = @ahp_host.AhpHost::new_mock(default_directory=cwd_uri)
   let (client_frames, server_frames) = @rpc.memory_frames_pair()
@@ -42,8 +40,8 @@ async fn expect_failure(
 ///|
 async fn do_initialize(
   client : @rpc.Endpoint,
-  versions? : Array[String] = ["1.2.0", "1.1.0", "1.0.0", "0.9.0"],
-  initial_subscriptions? : Array[String] = ["ahp-root://"],
+  versions~ : Array[String] = ["1.2.0", "1.1.0", "1.0.0", "0.9.0"],
+  initial_subscriptions~ : Array[String] = ["ahp-root://"],
 ) -> Json {
   client.call(
     "initialize",
@@ -218,7 +216,7 @@ async test "listSessions, subscribe, unsubscribe, and unknown methods" {
 ///|
 /// 在内存通道上启动 Mock `AhpHost`，并把服务端推送的每条通知写入 `notices` 队列供断言。
 async fn with_mock_host_and_notices(
-  mock_chunk_delay_ms? : Int = 0,
+  mock_chunk_delay_ms~ : Int32 = 0,
   test_body : async (@rpc.Endpoint, @aqueue.Queue[(String, Json?)]) -> Unit,
 ) -> Unit {
   let host = @ahp_host.AhpHost::new_mock(
@@ -233,9 +231,9 @@ async fn with_mock_host_and_notices(
   @async.with_task_group(async fn(group) {
     group.spawn_bg(async fn() { host.serve_connection(server) })
     group.spawn_bg(async fn() {
-      client.run(
-        on_notify=(meth, params) => { let _ = notices.try_put((meth, params)) },
-      )
+      client.run(on_notify=(meth, params) => {
+        let _ = notices.try_put((meth, params))
+      })
     })
     defer {
       client_frames.close()
@@ -641,9 +639,7 @@ async test "createSession accepts provider-scheme session URIs and rejects reser
     let bad = expect_failure(
       client,
       "createSession",
-      params=Json::object({
-        "channel": Json::string("ahp-chat:/not-a-session"),
-      }),
+      params=Json::object({ "channel": Json::string("ahp-chat:/not-a-session") }),
     )
     assert_eq(bad.code, @rpc.invalid_params)
   })
@@ -666,8 +662,7 @@ async test "resourceRead reads UTF-8 and Base64 files and rejects directories or
         "encoding": Json::string("utf-8"),
       }),
     )
-    guard utf8 is Object(u_obj) &&
-      u_obj.get("data") is Some(String(text)) else {
+    guard utf8 is Object(u_obj) && u_obj.get("data") is Some(String(text)) else {
       abort("expected utf-8 resourceRead result")
     }
     assert_eq(u_obj.get("encoding"), Some(Json::string("utf-8")))
@@ -682,8 +677,7 @@ async test "resourceRead reads UTF-8 and Base64 files and rejects directories or
         "encoding": Json::string("base64"),
       }),
     )
-    guard b64 is Object(b_obj) &&
-      b_obj.get("data") is Some(String(encoded)) else {
+    guard b64 is Object(b_obj) && b_obj.get("data") is Some(String(encoded)) else {
       abort("expected base64 resourceRead result")
     }
     assert_eq(b_obj.get("encoding"), Some(Json::string("base64")))
@@ -756,11 +750,9 @@ async test "two subscribed clients both receive broadcast actions for the same c
     group.spawn_bg(no_wait=true, async fn() { host.serve_connection(s2) })
     group.spawn_bg(no_wait=true, async fn() { c1.run() })
     group.spawn_bg(no_wait=true, async fn() {
-      c2.run(
-        on_notify=(meth, params) => {
-          let _ = c2_notices.try_put((meth, params))
-        },
-      )
+      c2.run(on_notify=(meth, params) => {
+        let _ = c2_notices.try_put((meth, params))
+      })
     })
 
     let _ = do_initialize(c1, initial_subscriptions=[])
@@ -889,5 +881,377 @@ async test "second chat/turnStarted while turn is active returns rejectionReason
       }
     }
     assert_true(saw_rejection)
+  })
+}
+
+///|
+async fn do_vscode_initialize(
+  client : @rpc.Endpoint,
+  client_id : String,
+  initial_subscriptions~ : Array[String] = ["ahp-root://"],
+) -> Json {
+  client.call(
+    "initialize",
+    params=Json::object({
+      "channel": Json::string("ahp-root://"),
+      "clientId": Json::string(client_id),
+      "clientInfo": Json::object({
+        "name": Json::string("vscode-agents-window"),
+      }),
+      "protocolVersions": Json::array([Json::string("1.2.0")]),
+      "initialSubscriptions": Json::array(
+        initial_subscriptions.map(s => Json::string(s)),
+      ),
+    }),
+  )
+}
+
+///|
+async test "VS Code eager draft sessions stay isolated until first turn and resist unintentional disposeSession" {
+  let host = @ahp_host.AhpHost::new_mock(
+    default_directory="file:///workspace",
+    mock_chunk_delay_ms=0,
+  )
+  let (c1_frames, s1_frames) = @rpc.memory_frames_pair()
+  let (c2_frames, s2_frames) = @rpc.memory_frames_pair()
+  let c1 = @rpc.Endpoint::from_memory(c1_frames, timeout_ms=Some(2000))
+  let s1 = @rpc.Endpoint::from_memory(s1_frames, timeout_ms=Some(2000))
+  let c2 = @rpc.Endpoint::from_memory(c2_frames, timeout_ms=Some(2000))
+  let s2 = @rpc.Endpoint::from_memory(s2_frames, timeout_ms=Some(2000))
+  let c2_notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(
+    kind=Unbounded,
+  )
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(s1) })
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(s2) })
+    group.spawn_bg(no_wait=true, async fn() { c1.run() })
+    group.spawn_bg(no_wait=true, async fn() {
+      c2.run(on_notify=(meth, params) => {
+        let _ = c2_notices.try_put((meth, params))
+      })
+    })
+
+    let _ = do_vscode_initialize(c1, "vscode-w1")
+    let _ = do_vscode_initialize(c2, "vscode-w2")
+
+    // w1 创建并丢弃空草稿：w2 看不到草稿也不应收到任何通知
+    let _ = c1.call(
+      "createSession",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/draft-discard"),
+      }),
+    )
+    let w2_list_empty = c2.call(
+      "listSessions",
+      params=Json::object({ "channel": Json::string("ahp-root://") }),
+    )
+    assert_eq(w2_list_empty, Json::object({ "items": Json::array([]) }))
+
+    let _ = c1.call(
+      "disposeSession",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/draft-discard"),
+      }),
+    )
+
+    // w1 创建第二个草稿：发送首条消息前 w2 列表仍为空
+    let _ = c1.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/draft-used") }),
+    )
+    let w2_still_empty = c2.call(
+      "listSessions",
+      params=Json::object({ "channel": Json::string("ahp-root://") }),
+    )
+    assert_eq(w2_still_empty, Json::object({ "items": Json::array([]) }))
+
+    let sub_s = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/draft-used") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+
+    // 首条消息物化会话，w2 立即收到 root/sessionAdded 并能在 listSessions 中看到
+    c1.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(1.0),
+        "action": @ahp.action_chat_turn_started(
+          "draft-t1", "2026-12-31T10:00:00.000Z", "hello synced world",
+        ),
+      }),
+    )
+
+    let mut saw_added_for_used = false
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "root/sessionAdded" {
+        guard params is Some(Object(p)) &&
+          p.get("summary") is Some(Object(sum)) &&
+          sum.get("resource") is Some(String(res)) else {
+          abort("expected summary.resource")
+        }
+        assert_eq(res, "ahp-session:/draft-used")
+        assert_eq(sum.get("title"), Some(Json::string("hello synced world")))
+        saw_added_for_used = true
+        break
+      }
+    }
+    assert_true(saw_added_for_used)
+
+    let w2_listed = c2.call(
+      "listSessions",
+      params=Json::object({ "channel": Json::string("ahp-root://") }),
+    )
+    guard w2_listed is Object(lo) && lo.get("items") is Some(Array(items)) else {
+      abort("expected items")
+    }
+    assert_eq(items.length(), 1)
+
+    // 已物化会话拒绝 VS Code 误触发的 disposeSession（w1 和 w2 均拒绝）
+    let err_w1 = expect_failure(
+      c1,
+      "disposeSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/draft-used") }),
+    )
+    assert_eq(err_w1.code, -32600)
+    let err_w2 = expect_failure(
+      c2,
+      "disposeSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/draft-used") }),
+    )
+    assert_eq(err_w2.code, -32600)
+
+    c1_frames.close()
+    s1_frames.close()
+    c2_frames.close()
+    s2_frames.close()
+    group.return_immediately(())
+  })
+}
+
+///|
+async test "multi-client sync supports activeClientSet upsert, chat/truncated, and chat-channel title rename" {
+  let host = @ahp_host.AhpHost::new_mock(
+    default_directory="file:///workspace",
+    mock_chunk_delay_ms=0,
+  )
+  let (c1_frames, s1_frames) = @rpc.memory_frames_pair()
+  let (c2_frames, s2_frames) = @rpc.memory_frames_pair()
+  let c1 = @rpc.Endpoint::from_memory(c1_frames, timeout_ms=Some(2000))
+  let s1 = @rpc.Endpoint::from_memory(s1_frames, timeout_ms=Some(2000))
+  let c2 = @rpc.Endpoint::from_memory(c2_frames, timeout_ms=Some(2000))
+  let s2 = @rpc.Endpoint::from_memory(s2_frames, timeout_ms=Some(2000))
+  let c2_notices : @aqueue.Queue[(String, Json?)] = @aqueue.Queue(
+    kind=Unbounded,
+  )
+
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(s1) })
+    group.spawn_bg(no_wait=true, async fn() { host.serve_connection(s2) })
+    group.spawn_bg(no_wait=true, async fn() { c1.run() })
+    group.spawn_bg(no_wait=true, async fn() {
+      c2.run(on_notify=(meth, params) => {
+        let _ = c2_notices.try_put((meth, params))
+      })
+    })
+
+    let _ = do_vscode_initialize(c1, "w1", initial_subscriptions=[])
+    let _ = do_vscode_initialize(c2, "w2", initial_subscriptions=[])
+    let _ = c1.call(
+      "createSession",
+      params=Json::object({ "channel": Json::string("ahp-session:/collab") }),
+    )
+    let sub_s = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/collab") }),
+    )
+    guard sub_s is Object(so) &&
+      so.get("snapshot") is Some(Object(sn)) &&
+      sn.get("state") is Some(Object(st)) &&
+      st.get("defaultChat") is Some(String(chat_uri)) else {
+      abort("missing defaultChat")
+    }
+    let _ = c2.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/collab") }),
+    )
+    let _ = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    let _ = c2.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+
+    // 两个窗口同时上报 activeClientSet，快照中应同时保留 w1 与 w2
+    c1.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/collab"),
+        "clientSeq": Json::number(1.0),
+        "action": @ahp.action_session_active_client_set(
+          Json::object({ "clientId": Json::string("w1") }),
+        ),
+      }),
+    )
+    c2.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string("ahp-session:/collab"),
+        "clientSeq": Json::number(1.0),
+        "action": @ahp.action_session_active_client_set(
+          Json::object({ "clientId": Json::string("w2") }),
+        ),
+      }),
+    )
+    let mut active_count = 0
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "action" &&
+        extract_action_type(params) == Some("session/activeClientSet") {
+        active_count += 1
+        if active_count == 2 {
+          break
+        }
+      }
+    }
+    let sess_snap = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/collab") }),
+    )
+    guard sess_snap is Object(ss_obj) &&
+      ss_obj.get("snapshot") is Some(Object(ss_sn)) &&
+      ss_sn.get("state") is Some(Object(ss_st)) &&
+      ss_st.get("activeClients") is Some(Array(acs)) else {
+      abort("expected activeClients array")
+    }
+    assert_eq(acs.length(), 2)
+
+    // 在 chat 频道发送 session/titleChanged，应同步更新 session 与 chat 标题
+    c2.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(2.0),
+        "action": @ahp.action_session_title_changed("Renamed via chat"),
+      }),
+    )
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "action" &&
+        extract_action_type(params) == Some("session/titleChanged") {
+        break
+      }
+    }
+    let renamed_sess = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string("ahp-session:/collab") }),
+    )
+    guard renamed_sess is Object(rs_o) &&
+      rs_o.get("snapshot") is Some(Object(rs_sn)) &&
+      rs_sn.get("state") is Some(Object(rs_st)) else {
+      abort("expected session state")
+    }
+    assert_eq(rs_st.get("title"), Some(Json::string("Renamed via chat")))
+
+    // 连续完成 2 轮对话后，由 w2 发起 chat/truncated 保留 turn-1 并重发 turn-2-new
+    c1.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(2.0),
+        "action": @ahp.action_chat_turn_started(
+          "turn-1", "2026-12-31T10:01:00.000Z", "first",
+        ),
+      }),
+    )
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "action" &&
+        extract_action_type(params) == Some("chat/turnComplete") {
+        break
+      }
+    }
+    c1.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(3.0),
+        "action": @ahp.action_chat_turn_started(
+          "turn-2", "2026-12-31T10:02:00.000Z", "second",
+        ),
+      }),
+    )
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "action" &&
+        extract_action_type(params) == Some("chat/turnComplete") {
+        break
+      }
+    }
+
+    c2.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(3.0),
+        "action": @ahp.action_chat_truncated(turn_id="turn-1"),
+      }),
+    )
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "action" &&
+        extract_action_type(params) == Some("chat/truncated") {
+        break
+      }
+    }
+    c2.notify(
+      "dispatchAction",
+      params=Json::object({
+        "channel": Json::string(chat_uri),
+        "clientSeq": Json::number(4.0),
+        "action": @ahp.action_chat_turn_started(
+          "turn-2-new", "2026-12-31T10:03:00.000Z", "second replacement",
+        ),
+      }),
+    )
+    for ;; {
+      let (meth, params) = c2_notices.get()
+      if meth == "action" &&
+        extract_action_type(params) == Some("chat/turnComplete") {
+        break
+      }
+    }
+
+    let final_snap = c1.call(
+      "subscribe",
+      params=Json::object({ "channel": Json::string(chat_uri) }),
+    )
+    guard final_snap is Object(fs_o) &&
+      fs_o.get("snapshot") is Some(Object(fs_sn)) &&
+      fs_sn.get("state") is Some(Object(fs_st)) &&
+      fs_st.get("turns") is Some(Array(turns)) &&
+      turns.length() == 2 &&
+      turns[0] is Object(t0) &&
+      turns[1] is Object(t1) else {
+      abort("expected 2 turns after truncate and replay")
+    }
+    assert_eq(t0.get("id"), Some(Json::string("turn-1")))
+    assert_eq(t1.get("id"), Some(Json::string("turn-2-new")))
+
+    c1_frames.close()
+    s1_frames.close()
+    c2_frames.close()
+    s2_frames.close()
+    group.return_immediately(())
   })
 }

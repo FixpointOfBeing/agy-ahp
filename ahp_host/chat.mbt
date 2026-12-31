@@ -136,8 +136,15 @@ async fn AhpHost::handle_chat_turn_started(
     let short_title = derive_short_title(user_text)
     chat.state.title = short_title
     if self.sessions.get(chat.session_resource) is Some(session) {
-      session.state.title = short_title
+      self.apply_and_broadcast_action(
+        session.resource,
+        @ahp.action_session_title_changed(short_title),
+      )
     }
+  }
+  if self.sessions.get(chat.session_resource) is Some(session) {
+    let _ = refresh_session_summary_from_chat(session, chat)
+    self.materialize_session(session)
   }
   self.sync_chat_summary(chat)
 
@@ -308,6 +315,89 @@ async fn AhpHost::handle_tool_call_confirmed(
 }
 
 ///|
+async fn AhpHost::handle_chat_truncated(
+  self : AhpHost,
+  chat : ChatRecord,
+  action_obj : Map[String, Json],
+  raw_action : Json,
+  origin : @ahp.ActionOrigin,
+) -> Unit {
+  if chat.state.active_turn is Some(_) {
+    self.broadcast_action(
+      chat.resource,
+      raw_action,
+      origin~,
+      rejection_reason="cannot truncate while a turn is active",
+    )
+    return
+  }
+  match action_obj.get("turnId") {
+    None | Some(Null) => ()
+    Some(String(tid)) if tid.length() > 0 =>
+      if !chat.state.turns.iter().any(t => t.id == tid) {
+        self.broadcast_action(
+          chat.resource,
+          raw_action,
+          origin~,
+          rejection_reason="turnId not found in chat history: \{tid}",
+        )
+        return
+      }
+    Some(_) => {
+      self.broadcast_action(
+        chat.resource,
+        raw_action,
+        origin~,
+        rejection_reason="turnId must be a non-empty string",
+      )
+      return
+    }
+  }
+  chat.state.modified_at = now_iso()
+  self.apply_and_broadcast_action(chat.resource, raw_action, origin~)
+  self.sync_chat_summary(chat)
+}
+
+///|
+async fn AhpHost::handle_session_title_changed(
+  self : AhpHost,
+  session : SessionRecord,
+  reject_channel : String,
+  action_obj : Map[String, Json],
+  raw_action : Json,
+  origin : @ahp.ActionOrigin,
+) -> Unit {
+  guard action_obj.get("title") is Some(String(title)) else {
+    self.broadcast_action(
+      reject_channel,
+      raw_action,
+      origin~,
+      rejection_reason="title must be a string",
+    )
+    return
+  }
+  let now = now_iso()
+  session.modified_at = now
+  self.apply_and_broadcast_action(session.resource, raw_action, origin~)
+  if self.chats.get(session.state.default_chat) is Some(chat) {
+    chat.state.title = title
+    chat.state.modified_at = now
+    let _ = refresh_session_summary_from_chat(session, chat)
+    self.materialize_session(session)
+    self.sync_chat_summary(chat)
+  } else {
+    self.materialize_session(session)
+    self.publish_root_session_summary(
+      session,
+      Json::object({
+        "title": Json::string(session.state.title),
+        "modifiedAt": Json::string(session.modified_at),
+      }),
+    )
+  }
+}
+
+///|
 async fn AhpHost::handle_dispatch_action(
   self : AhpHost,
   group : @async.TaskGroup[Unit],
@@ -324,7 +414,7 @@ async fn AhpHost::handle_dispatch_action(
     Some(Number(n, ..)) => n.to_int64()
     _ => 0L
   }
-  let origin = @ahp.ActionOrigin::{ client_id: client.client_id, client_seq }
+  let origin = @ahp.ActionOrigin::{ client_id: client.client_id, client_seq, }
 
   if channel == @ahp.root_channel {
     match action_type {
@@ -343,10 +433,52 @@ async fn AhpHost::handle_dispatch_action(
 
   if self.sessions.get(channel) is Some(session) {
     match action_type {
-      "session/activeClientSet"
-      | "session/isReadChanged"
-      | "session/isArchivedChanged" =>
+      "session/activeClientSet" | "session/activeClientRemoved" =>
         self.apply_and_broadcast_action(channel, raw_action, origin~)
+      "session/isReadChanged" => {
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
+        let flag_opt : Bool? = match action_obj.get("isRead") {
+          Some(True) => Some(true)
+          Some(False) => Some(false)
+          _ => None
+        }
+        if flag_opt is Some(is_read) {
+          if self.chats.get(session.state.default_chat) is Some(chat) {
+            self.apply_and_broadcast_action(
+              chat.resource,
+              @ahp.action_chat_is_read_changed(is_read),
+            )
+          }
+          self.publish_root_session_summary(
+            session,
+            Json::object({
+              "status": Json::number(session.state.status.to_double()),
+            }),
+          )
+        }
+      }
+      "session/isArchivedChanged" => {
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
+        let flag_opt : Bool? = match action_obj.get("isArchived") {
+          Some(True) => Some(true)
+          Some(False) => Some(false)
+          _ => None
+        }
+        if flag_opt is Some(is_archived) {
+          if self.chats.get(session.state.default_chat) is Some(chat) {
+            self.apply_and_broadcast_action(
+              chat.resource,
+              @ahp.action_chat_is_archived_changed(is_archived),
+            )
+          }
+          self.publish_root_session_summary(
+            session,
+            Json::object({
+              "status": Json::number(session.state.status.to_double()),
+            }),
+          )
+        }
+      }
       "session/configChanged" => {
         self.apply_and_broadcast_action(channel, raw_action, origin~)
         if action_obj.get("config") is Some(Object(cfg_obj)) &&
@@ -356,22 +488,10 @@ async fn AhpHost::handle_dispatch_action(
           }
         }
       }
-      "session/titleChanged" => {
-        session.modified_at = now_iso()
-        self.apply_and_broadcast_action(channel, raw_action, origin~)
-        self.broadcast(
-          @ahp.root_channel,
-          "root/sessionSummaryChanged",
-          Json::object({
-            "channel": Json::string(@ahp.root_channel),
-            "session": Json::string(session.resource),
-            "changes": Json::object({
-              "title": Json::string(session.state.title),
-              "modifiedAt": Json::string(session.modified_at),
-            }),
-          }),
+      "session/titleChanged" =>
+        self.handle_session_title_changed(
+          session, channel, action_obj, raw_action, origin,
         )
-      }
       _ =>
         self.broadcast_action(
           channel,
@@ -393,12 +513,56 @@ async fn AhpHost::handle_dispatch_action(
         self.handle_chat_turn_cancelled(chat, action_obj, raw_action, origin)
       "chat/toolCallConfirmed" =>
         self.handle_tool_call_confirmed(chat, action_obj, raw_action, origin)
-      "chat/draftChanged" =>
-        self.broadcast_action(channel, raw_action, origin~)
+      "chat/truncated" =>
+        self.handle_chat_truncated(chat, action_obj, raw_action, origin)
+      "chat/draftChanged" => self.broadcast_action(channel, raw_action, origin~)
       "chat/isReadChanged" => {
         self.apply_and_broadcast_action(channel, raw_action, origin~)
+        let flag_opt : Bool? = match action_obj.get("isRead") {
+          Some(True) => Some(true)
+          Some(False) => Some(false)
+          _ => None
+        }
+        if flag_opt is Some(is_read) &&
+          self.sessions.get(chat.session_resource) is Some(session) {
+          self.apply_and_broadcast_action(
+            session.resource,
+            @ahp.action_session_is_read_changed(is_read),
+          )
+        }
         self.sync_chat_summary(chat)
       }
+      "chat/isArchivedChanged" => {
+        self.apply_and_broadcast_action(channel, raw_action, origin~)
+        let flag_opt : Bool? = match action_obj.get("isArchived") {
+          Some(True) => Some(true)
+          Some(False) => Some(false)
+          _ => None
+        }
+        if flag_opt is Some(is_archived) &&
+          self.sessions.get(chat.session_resource) is Some(session) {
+          self.apply_and_broadcast_action(
+            session.resource,
+            @ahp.action_session_is_archived_changed(is_archived),
+          )
+        }
+        self.sync_chat_summary(chat)
+      }
+      // VS Code Stable 重命名默认对话时会在 chat 频道发 session/titleChanged，转发至所属会话处理
+      "session/titleChanged" =>
+        match self.sessions.get(chat.session_resource) {
+          Some(session) =>
+            self.handle_session_title_changed(
+              session, channel, action_obj, raw_action, origin,
+            )
+          None =>
+            self.broadcast_action(
+              channel,
+              raw_action,
+              origin~,
+              rejection_reason="owning session not found for chat: \{channel}",
+            )
+        }
       "chat/configChanged" => {
         self.apply_and_broadcast_action(channel, raw_action, origin~)
         if action_obj.get("config") is Some(Object(cfg_obj)) &&

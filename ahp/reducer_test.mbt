@@ -27,7 +27,7 @@ fn turn_started_action(turn_id : String, text : String) -> Json {
 
 ///|
 test "reduce_root updates agents and activeSessions without mutating input" {
-  let s0 = @ahp.RootState::{ agents: [], active_sessions: 0 }
+  let s0 = @ahp.RootState::{ agents: [], active_sessions: 0, }
   let agent = @ahp.AgentInfo::{
     provider: "antigravity",
     display_name: "Antigravity",
@@ -133,12 +133,15 @@ test "reduce_chat streams reasoning, markdown, usage, and completes turn" {
       }),
     ),
   )
-  let s3 = @ahp.reduce_chat(s2, @ahp.action_chat_reasoning("t1", "r1", "step 1"))
+  let s3 = @ahp.reduce_chat(
+    s2,
+    @ahp.action_chat_reasoning("t1", "r1", "step 1"),
+  )
   let s4 = @ahp.reduce_chat(
     s3,
     @ahp.action_chat_response_part(
       "t1",
-      @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{ id: "m1", content: "" }),
+      @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{ id: "m1", content: "", }),
     ),
   )
   let s5 = @ahp.reduce_chat(s4, @ahp.action_chat_delta("t1", "m1", "Hello "))
@@ -174,7 +177,10 @@ test "reduce_chat streams reasoning, markdown, usage, and completes turn" {
 
 ///|
 test "reduce_chat tracks tool call approval lifecycle and InputNeeded status" {
-  let s0 = @ahp.reduce_chat(sample_chat_state(), turn_started_action("t1", "ls"))
+  let s0 = @ahp.reduce_chat(
+    sample_chat_state(),
+    turn_started_action("t1", "ls"),
+  )
   let s1 = @ahp.reduce_chat(
     s0,
     @ahp.action_chat_tool_call_start("t1", "tc1", "run_command", "ls -la"),
@@ -236,7 +242,10 @@ test "reduce_chat tracks tool call approval lifecycle and InputNeeded status" {
 
 ///|
 test "reduce_chat cancels non-terminal tool calls when turn is cancelled" {
-  let s0 = @ahp.reduce_chat(sample_chat_state(), turn_started_action("t1", "hi"))
+  let s0 = @ahp.reduce_chat(
+    sample_chat_state(),
+    turn_started_action("t1", "hi"),
+  )
   let s1 = @ahp.reduce_chat(
     s0,
     @ahp.action_chat_tool_call_start("t1", "tc1", "run_command", "sleep 10"),
@@ -254,7 +263,10 @@ test "reduce_chat cancels non-terminal tool calls when turn is cancelled" {
 
 ///|
 test "reduce_chat appends error part and sets Error status on chat/error" {
-  let s0 = @ahp.reduce_chat(sample_chat_state(), turn_started_action("t1", "hi"))
+  let s0 = @ahp.reduce_chat(
+    sample_chat_state(),
+    turn_started_action("t1", "hi"),
+  )
   let s1 = @ahp.reduce_chat(
     s0,
     @ahp.action_chat_error("t1", 90L, "acp_error", "process exited"),
@@ -269,7 +281,10 @@ test "reduce_chat appends error part and sets Error status on chat/error" {
 
 ///|
 test "reduce_chat ignores mismatched turnId and handles denied tool calls" {
-  let s0 = @ahp.reduce_chat(sample_chat_state(), turn_started_action("t1", "hi"))
+  let s0 = @ahp.reduce_chat(
+    sample_chat_state(),
+    turn_started_action("t1", "hi"),
+  )
   let ignored = @ahp.reduce_chat(
     s0,
     @ahp.action_chat_delta("wrong-turn", "p1", "nope"),
@@ -305,7 +320,10 @@ test "reduce_chat ignores mismatched turnId and handles denied tool calls" {
 
 ///|
 test "reduce_chat chat/isReadChanged preserves InProgress activity bit" {
-  let s0 = @ahp.reduce_chat(sample_chat_state(), turn_started_action("t1", "hi"))
+  let s0 = @ahp.reduce_chat(
+    sample_chat_state(),
+    turn_started_action("t1", "hi"),
+  )
   let s1 = @ahp.reduce_chat(
     s0,
     Json::object({
@@ -354,4 +372,92 @@ test "reduce_chat chat/configChanged merges and replaces config values" {
     s3.config_values,
     Some(Json::object({ "thought_level": Json::string("medium") })),
   )
+}
+
+///|
+test "reduce_session upserts multiple activeClients by clientId and removes single client" {
+  assert_true(@ahp.is_client_dispatchable("session/activeClientRemoved"))
+  let s0 = @ahp.SessionState::{
+    provider: "antigravity",
+    title: "Antigravity",
+    status: @ahp.status_idle,
+    lifecycle: @ahp.SessionLifecycle::Ready,
+    active_clients: [],
+    chats: [],
+    default_chat: "ahp-chat:/c1",
+    working_directories: None,
+    config_schema: Json::object({
+      "type": Json::string("object"),
+      "properties": Json::object({}),
+    }),
+    config_values: Json::object({}),
+  }
+  let c1_v1 = Json::object({
+    "clientId": Json::string("w1"),
+    "tools": Json::array([]),
+  })
+  let c2 = Json::object({
+    "clientId": Json::string("w2"),
+    "tools": Json::array([]),
+  })
+  let c1_v2 = Json::object({
+    "clientId": Json::string("w1"),
+    "tools": Json::array([Json::string("search")]),
+  })
+
+  let s1 = @ahp.reduce_session(s0, @ahp.action_session_active_client_set(c1_v1))
+  let s2 = @ahp.reduce_session(s1, @ahp.action_session_active_client_set(c2))
+  assert_eq(s2.active_clients.length(), 2)
+  assert_eq(s2.active_clients, [c1_v1, c2])
+
+  // 更新 w1 时原地替换，不能擦除 w2
+  let s3 = @ahp.reduce_session(s2, @ahp.action_session_active_client_set(c1_v2))
+  assert_eq(s3.active_clients, [c1_v2, c2])
+
+  // 移除 w1 时仅删除 w1，保留 w2
+  let s4 = @ahp.reduce_session(
+    s3,
+    @ahp.action_session_active_client_removed("w1"),
+  )
+  assert_eq(s4.active_clients, [c2])
+  assert_eq(s2.active_clients.length(), 2)
+}
+
+///|
+test "reduce_chat handles chat/truncated and chat/isArchivedChanged" {
+  assert_true(@ahp.is_client_dispatchable("chat/truncated"))
+  assert_true(@ahp.is_client_dispatchable("chat/isArchivedChanged"))
+
+  let s0 = sample_chat_state()
+  let s1 = @ahp.reduce_chat(s0, turn_started_action("t1", "first"))
+  let s2 = @ahp.reduce_chat(s1, @ahp.action_chat_turn_complete("t1", 10L))
+  let s3 = @ahp.reduce_chat(s2, turn_started_action("t2", "second"))
+  let s4 = @ahp.reduce_chat(s3, @ahp.action_chat_turn_complete("t2", 20L))
+  assert_eq(s4.turns.length(), 2)
+
+  // 归档标志保留活动状态位
+  let archived = @ahp.reduce_chat(
+    s3,
+    @ahp.action_chat_is_archived_changed(true),
+  )
+  assert_eq(archived.status, @ahp.status_in_progress | @ahp.status_is_archived)
+
+  // 未知 turnId 保持原状
+  let unchanged = @ahp.reduce_chat(
+    s4,
+    @ahp.action_chat_truncated(turn_id="no-such-turn"),
+  )
+  assert_eq(unchanged.turns.length(), 2)
+
+  // 截断至 t1 保留 t1 并丢弃 t2
+  let after_t1 = @ahp.reduce_chat(s4, @ahp.action_chat_truncated(turn_id="t1"))
+  assert_eq(after_t1.turns.length(), 1)
+  assert_eq(after_t1.turns[0].id, "t1")
+  assert_eq(after_t1.active_turn, None)
+  assert_eq(after_t1.status, @ahp.status_idle)
+
+  // 省略 turnId 清空全部历史
+  let cleared = @ahp.reduce_chat(s4, @ahp.action_chat_truncated())
+  assert_eq(cleared.turns.length(), 0)
+  assert_eq(cleared.active_turn, None)
 }

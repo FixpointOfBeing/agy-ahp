@@ -13,10 +13,10 @@ fn has_blocking_tool_call(parts : Array[ResponsePart]) -> Bool {
 
 ///|
 fn derive_chat_status(
-  current_status : Int,
+  current_status : Int32,
   active_turn : ActiveTurn?,
   terminal_error : Bool,
-) -> Int {
+) -> Int32 {
   let activity = if terminal_error {
     status_error
   } else {
@@ -65,9 +65,9 @@ fn parse_response_part(json : Json) -> ResponsePart? {
   let content = json_str(obj, "content").unwrap_or("")
   match json_str(obj, "kind") {
     Some("markdown") =>
-      Some(ResponsePart::Markdown(MarkdownPart::{ id, content }))
+      Some(ResponsePart::Markdown(MarkdownPart::{ id, content, }))
     Some("reasoning") =>
-      Some(ResponsePart::Reasoning(ReasoningPart::{ id, content }))
+      Some(ResponsePart::Reasoning(ReasoningPart::{ id, content, }))
     _ => None
   }
 }
@@ -133,7 +133,7 @@ fn reduce_chat_response_part(
   }
   let next_parts = active.response_parts.copy()
   next_parts.push(part)
-  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts })
+  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts, })
 }
 
 ///|
@@ -151,7 +151,7 @@ fn reduce_chat_delta(state : ChatState, obj : Map[String, Json]) -> ChatState {
       other => other
     }
   })
-  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts })
+  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts, })
 }
 
 ///|
@@ -172,7 +172,7 @@ fn reduce_chat_reasoning(
       other => other
     }
   })
-  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts })
+  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts, })
 }
 
 ///|
@@ -200,7 +200,7 @@ fn reduce_chat_tool_start(
   }
   let next_parts = active.response_parts.copy()
   next_parts.push(ResponsePart::ToolCall(tc))
-  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts })
+  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts, })
 }
 
 ///|
@@ -229,15 +229,23 @@ fn reduce_chat_tool_ready(
       ..tc,
       status: next_tc_status,
       invocation_message: invocation_msg.unwrap_or(tc.invocation_message),
-      tool_input: if tool_input is Some(_) { tool_input } else { tc.tool_input },
+      tool_input: if tool_input is Some(_) {
+        tool_input
+      } else {
+        tc.tool_input
+      },
       confirmed,
-      options: if confirmed is Some(_) { None } else { options },
+      options: if confirmed is Some(_) {
+        None
+      } else {
+        options
+      },
     },
   )
   if !found {
     return state
   }
-  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts })
+  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts, })
 }
 
 ///|
@@ -253,26 +261,28 @@ fn reduce_chat_tool_confirmed(
   let (next_parts, found) = update_tool_call_in_parts(
     active.response_parts,
     tool_call_id,
-    tc => if approved {
-      ToolCallPart::{
-        ..tc,
-        status: "running",
-        confirmed: Some(confirmed_reason),
-        options: None,
-      }
-    } else {
-      ToolCallPart::{
-        ..tc,
-        status: "cancelled",
-        options: None,
-        cancellation_reason: Some(deny_reason),
+    tc => {
+      if approved {
+        ToolCallPart::{
+          ..tc,
+          status: "running",
+          confirmed: Some(confirmed_reason),
+          options: None,
+        }
+      } else {
+        ToolCallPart::{
+          ..tc,
+          status: "cancelled",
+          options: None,
+          cancellation_reason: Some(deny_reason),
+        }
       }
     },
   )
   if !found {
     return state
   }
-  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts })
+  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts, })
 }
 
 ///|
@@ -308,14 +318,14 @@ fn reduce_chat_tool_complete(
   if !found {
     return state
   }
-  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts })
+  with_active_turn(state, ActiveTurn::{ ..active, response_parts: next_parts, })
 }
 
 ///|
 fn reduce_chat_usage(state : ChatState, obj : Map[String, Json]) -> ChatState {
   guard matching_active_turn(state, obj) is Some(active) else { return state }
   guard obj.get("usage") is Some(usage) else { return state }
-  with_active_turn(state, ActiveTurn::{ ..active, usage: Some(usage) })
+  with_active_turn(state, ActiveTurn::{ ..active, usage: Some(usage), })
 }
 
 ///|
@@ -379,6 +389,53 @@ fn reduce_chat_is_read(state : ChatState, obj : Map[String, Json]) -> ChatState 
 }
 
 ///|
+fn reduce_chat_is_archived(
+  state : ChatState,
+  obj : Map[String, Json],
+) -> ChatState {
+  guard json_bool(obj, "isArchived") is Some(is_archived) else { return state }
+  ChatState::{
+    ..state,
+    turns: state.turns.copy(),
+    status: with_status_flag(state.status, status_is_archived, is_archived),
+  }
+}
+
+///|
+/// 截断已完成的历史轮次并清除进行中状态；未传 `turnId` 时清空全部轮次，未知 `turnId` 保持原状态。
+fn reduce_chat_truncated(
+  state : ChatState,
+  obj : Map[String, Json],
+) -> ChatState {
+  let next_turns : Array[CompletedTurn] = match obj.get("turnId") {
+    None | Some(Null) => []
+    Some(String(turn_id)) => {
+      let mut match_idx : Int32? = None
+      for i = 0; i < state.turns.length(); i = i + 1 {
+        if state.turns[i].id == turn_id {
+          match_idx = Some(i)
+          break
+        }
+      }
+      guard match_idx is Some(idx) else { return state }
+      let kept : Array[CompletedTurn] = []
+      for i = 0; i <= idx; i = i + 1 {
+        kept.push(state.turns[i])
+      }
+      kept
+    }
+    Some(_) => return state
+  }
+  let next_status = derive_chat_status(state.status, None, false)
+  ChatState::{
+    ..state,
+    status: next_status,
+    turns: next_turns,
+    active_turn: None,
+  }
+}
+
+///|
 fn reduce_chat_config_changed(
   state : ChatState,
   obj : Map[String, Json],
@@ -421,7 +478,9 @@ pub fn reduce_chat(state : ChatState, action : Json) -> ChatState {
       reduce_chat_turn_end(state, obj, TurnState::Cancelled)
     "chat/error" => reduce_chat_turn_end(state, obj, TurnState::Error)
     "chat/isReadChanged" => reduce_chat_is_read(state, obj)
+    "chat/isArchivedChanged" => reduce_chat_is_archived(state, obj)
     "chat/configChanged" => reduce_chat_config_changed(state, obj)
+    "chat/truncated" => reduce_chat_truncated(state, obj)
     _ => state
   }
 }

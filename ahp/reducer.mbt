@@ -14,7 +14,7 @@ fn json_str(obj : Map[String, Json], key : String) -> String? {
 }
 
 ///|
-fn json_int(obj : Map[String, Json], key : String) -> Int? {
+fn json_int(obj : Map[String, Json], key : String) -> Int32? {
   match obj.get(key) {
     Some(Number(n, ..)) => Some(n.to_int())
     _ => None
@@ -77,13 +77,13 @@ pub fn reduce_root(state : RootState, action : Json) -> RootState {
     "root/agentsChanged" =>
       match parse_agent_list(obj.get("agents")) {
         Some(agents) =>
-          RootState::{ agents, active_sessions: state.active_sessions }
+          RootState::{ agents, active_sessions: state.active_sessions, }
         None => state
       }
     "root/activeSessionsChanged" =>
       match json_int(obj, "activeSessions") {
         Some(active_sessions) =>
-          RootState::{ agents: state.agents.copy(), active_sessions }
+          RootState::{ agents: state.agents.copy(), active_sessions, }
         None => state
       }
     _ => state
@@ -115,6 +115,62 @@ fn merge_session_config(current : Json, patch : Map[String, Json]) -> Json {
 }
 
 ///|
+fn active_client_id(entry : Json) -> String? {
+  match entry {
+    Object(obj) => json_str(obj, "clientId")
+    _ => None
+  }
+}
+
+///|
+/// 按 `clientId` 原地更新或追加活跃客户端，避免多窗口互相覆盖触发重连风暴。
+fn reduce_session_active_client_set(
+  state : SessionState,
+  obj : Map[String, Json],
+) -> SessionState {
+  guard obj.get("activeClient") is Some(Object(ac_obj) as active_client) else {
+    return state
+  }
+  let next_clients = state.active_clients.copy()
+  match json_str(ac_obj, "clientId") {
+    Some(cid) => {
+      let mut found = false
+      for i = 0; i < next_clients.length(); i = i + 1 {
+        if active_client_id(next_clients[i]) == Some(cid) {
+          next_clients[i] = active_client
+          found = true
+          break
+        }
+      }
+      if !found {
+        next_clients.push(active_client)
+      }
+      SessionState::{ ..clone_session(state), active_clients: next_clients, }
+    }
+    None =>
+      SessionState::{ ..clone_session(state), active_clients: [active_client], }
+  }
+}
+
+///|
+fn reduce_session_active_client_removed(
+  state : SessionState,
+  obj : Map[String, Json],
+) -> SessionState {
+  guard json_str(obj, "clientId") is Some(cid) else { return state }
+  let next_clients : Array[Json] = []
+  for item in state.active_clients {
+    if active_client_id(item) != Some(cid) {
+      next_clients.push(item)
+    }
+  }
+  if next_clients.length() == state.active_clients.length() {
+    return state
+  }
+  SessionState::{ ..clone_session(state), active_clients: next_clients, }
+}
+
+///|
 fn reduce_session_chat_updated(
   state : SessionState,
   obj : Map[String, Json],
@@ -134,7 +190,7 @@ fn reduce_session_chat_updated(
       }
     }
   })
-  SessionState::{ ..clone_session(state), chats: next_chats }
+  SessionState::{ ..clone_session(state), chats: next_chats, }
 }
 
 ///|
@@ -144,7 +200,10 @@ pub fn reduce_session(state : SessionState, action : Json) -> SessionState {
   guard json_str(obj, "type") is Some(kind) else { return state }
   match kind {
     "session/ready" =>
-      SessionState::{ ..clone_session(state), lifecycle: SessionLifecycle::Ready }
+      SessionState::{
+        ..clone_session(state),
+        lifecycle: SessionLifecycle::Ready,
+      }
     "session/creationFailed" =>
       SessionState::{
         ..clone_session(state),
@@ -152,7 +211,7 @@ pub fn reduce_session(state : SessionState, action : Json) -> SessionState {
       }
     "session/titleChanged" =>
       match json_str(obj, "title") {
-        Some(title) => SessionState::{ ..clone_session(state), title }
+        Some(title) => SessionState::{ ..clone_session(state), title, }
         None => state
       }
     "session/isReadChanged" =>
@@ -177,15 +236,9 @@ pub fn reduce_session(state : SessionState, action : Json) -> SessionState {
           }
         None => state
       }
-    "session/activeClientSet" =>
-      match obj.get("activeClient") {
-        Some(Object(_) as active_client) =>
-          SessionState::{
-            ..clone_session(state),
-            active_clients: [active_client],
-          }
-        _ => state
-      }
+    "session/activeClientSet" => reduce_session_active_client_set(state, obj)
+    "session/activeClientRemoved" =>
+      reduce_session_active_client_removed(state, obj)
     "session/configChanged" =>
       match obj.get("config") {
         Some(Object(patch)) =>

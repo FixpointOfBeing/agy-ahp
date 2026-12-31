@@ -50,7 +50,7 @@ pub fn action_root_agents_changed(agents : Array[AgentInfo]) -> Json {
 }
 
 ///|
-pub fn action_root_active_sessions_changed(active_sessions : Int) -> Json {
+pub fn action_root_active_sessions_changed(active_sessions : Int32) -> Json {
   Json::object({
     "type": Json::string("root/activeSessionsChanged"),
     "activeSessions": Json::number(active_sessions.to_double()),
@@ -351,6 +351,24 @@ pub fn action_chat_config_changed(
 }
 
 ///|
+/// 客户端动作构造器：更新会话活跃客户端信息（`session/activeClientSet`）。
+pub fn action_session_active_client_set(active_client : Json) -> Json {
+  Json::object({
+    "type": Json::string("session/activeClientSet"),
+    "activeClient": active_client,
+  })
+}
+
+///|
+/// 客户端动作构造器：移除指定会话活跃客户端（`session/activeClientRemoved`）。
+pub fn action_session_active_client_removed(client_id : String) -> Json {
+  Json::object({
+    "type": Json::string("session/activeClientRemoved"),
+    "clientId": Json::string(client_id),
+  })
+}
+
+///|
 /// 客户端动作构造器：更新对话已读标志（`chat/isReadChanged`）。
 pub fn action_chat_is_read_changed(is_read : Bool) -> Json {
   Json::object({
@@ -360,11 +378,31 @@ pub fn action_chat_is_read_changed(is_read : Bool) -> Json {
 }
 
 ///|
+/// 客户端动作构造器：更新对话归档标志（`chat/isArchivedChanged`）。
+pub fn action_chat_is_archived_changed(is_archived : Bool) -> Json {
+  Json::object({
+    "type": Json::string("chat/isArchivedChanged"),
+    "isArchived": Json::boolean(is_archived),
+  })
+}
+
+///|
+/// 客户端动作构造器：截断对话历史（`chat/truncated`，省略 `turn_id` 时清空全部历史轮次）。
+pub fn action_chat_truncated(turn_id? : String) -> Json {
+  let obj : Map[String, Json] = { "type": Json::string("chat/truncated") }
+  if turn_id is Some(id) {
+    obj["turnId"] = Json::string(id)
+  }
+  Json::object(obj)
+}
+
+///|
 /// 判断某条 Action 的 `type` 是否允许由客户端通过 `dispatchAction` 发起（对照官方 `types/reducers.ts`）。
 pub fn is_client_dispatchable(action_type : String) -> Bool {
   match action_type {
     "root/configChanged"
     | "session/activeClientSet"
+    | "session/activeClientRemoved"
     | "session/titleChanged"
     | "session/isReadChanged"
     | "session/isArchivedChanged"
@@ -374,7 +412,9 @@ pub fn is_client_dispatchable(action_type : String) -> Bool {
     | "chat/toolCallConfirmed"
     | "chat/draftChanged"
     | "chat/isReadChanged"
-    | "chat/configChanged" => true
+    | "chat/isArchivedChanged"
+    | "chat/configChanged"
+    | "chat/truncated" => true
     _ => false
   }
 }

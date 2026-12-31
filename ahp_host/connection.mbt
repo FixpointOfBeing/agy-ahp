@@ -24,9 +24,7 @@ fn require_string(
 }
 
 ///|
-fn require_root_channel(
-  obj : Map[String, Json],
-) -> Unit raise @moonjrpc.Failed {
+fn require_root_channel(obj : Map[String, Json]) -> Unit raise @moonjrpc.Failed {
   let channel = require_string(obj, "channel")
   if channel != @ahp.root_channel {
     @rpc.invalid_params_error("expected channel '\{@ahp.root_channel}'")
@@ -84,6 +82,24 @@ fn AhpHost::handle_ping(
 }
 
 ///|
+/// 通过握手报文中的 `clientInfo.name` 或 VS Code 专属 `_meta` 识别 VS Code 客户端。
+fn identifies_vscode_client(obj : Map[String, Json]) -> Bool {
+  if obj.get("clientInfo") is Some(Object(info)) &&
+    info.get("name") is Some(String(name)) {
+    if name == "vscode-agents-window" || name == "vscode-editor-window" {
+      return true
+    }
+  }
+  if obj.get("_meta") is Some(Object(meta)) {
+    if meta.contains("vscode.telemetryLevel") ||
+      meta.contains("vscode.clientConnectionKind") {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn AhpHost::handle_initialize(
   self : AhpHost,
   client : ConnectedClient,
@@ -113,6 +129,7 @@ fn AhpHost::handle_initialize(
 
   client.initialized = true
   client.client_id = client_id
+  client.is_vscode = identifies_vscode_client(obj)
   client.subscriptions.clear()
   for channel in initial_subs {
     client.subscriptions.insert(channel)
@@ -189,6 +206,7 @@ pub async fn AhpHost::serve_connection(
     endpoint,
     initialized: false,
     client_id: "unknown",
+    is_vscode: false,
     subscriptions: Set([]),
   }
   self.clients[conn_id] = client
@@ -204,20 +222,20 @@ pub async fn AhpHost::serve_connection(
           _ => {
             if !client.initialized {
               @rpc.rpc_error(
-                -32000,
-                "connection not initialized; call initialize first",
+                -32000, "connection not initialized; call initialize first",
               )
             }
             match meth {
-              "listSessions" => self.handle_list_sessions(params)
+              "listSessions" => self.handle_list_sessions(client, params)
               "subscribe" => self.handle_subscribe(client, params)
               "resolveSessionConfig" =>
                 self.handle_resolve_session_config(params)
               "resourceResolve" => self.handle_resource_resolve(params)
               "resourceList" => self.handle_resource_list(params)
               "resourceRead" => self.handle_resource_read(params)
-              "createSession" => self.handle_create_session(group, params)
-              "disposeSession" => self.handle_dispose_session(params)
+              "createSession" =>
+                self.handle_create_session(group, client, params)
+              "disposeSession" => self.handle_dispose_session(client, params)
               "fetchTurns" => self.handle_fetch_turns(params)
               "dispatchAction" => {
                 self.handle_dispatch_action(group, client, params)
@@ -238,8 +256,7 @@ pub async fn AhpHost::serve_connection(
         }
         match meth {
           "unsubscribe" => handle_unsubscribe(client, params)
-          "dispatchAction" =>
-            self.handle_dispatch_action(group, client, params)
+          "dispatchAction" => self.handle_dispatch_action(group, client, params)
           _ => ()
         }
       },

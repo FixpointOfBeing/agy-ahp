@@ -30,6 +30,7 @@ priv struct ConnectedClient {
   endpoint : @rpc.Endpoint
   mut initialized : Bool
   mut client_id : String
+  mut is_vscode : Bool
   subscriptions : Set[String]
 }
 
@@ -38,6 +39,8 @@ priv struct SessionRecord {
   resource : String
   created_at : String
   mut modified_at : String
+  /// VS Code 预创建但尚未发送消息/重命名的草稿会话所属客户端 ID；物化后置为 `None`。
+  mut draft_owner_client_id : String?
   mut state : @ahp.SessionState
 }
 
@@ -62,12 +65,16 @@ struct AhpHost {
   mut bg_group : @async.TaskGroup[Unit]?
   mut session_config_schema : Json
   mut session_config_defaults : Map[String, Json]
-  mut next_conn_id : Int
-  mut next_chat_seq : Int
-  mut next_part_seq : Int
-  clients : Map[Int, ConnectedClient]
+  mut next_conn_id : Int32
+  mut next_chat_seq : Int32
+  mut next_part_seq : Int32
+  clients : Map[Int32, ConnectedClient]
   sessions : Map[String, SessionRecord]
   chats : Map[String, ChatRecord]
+  /// 正在异步执行 `on_session_created` 的会话（`session_resource -> creator_client_id`），用于防重复创建与取消竞态。
+  creating_sessions : Map[String, String]
+  /// 在 `on_session_created` 尚未完成前已被创建端 `disposeSession` 取消的会话集合。
+  cancelled_creations : Set[String]
 }
 
 ///|
@@ -106,8 +113,11 @@ pub fn AhpHost::new(
   }
   AhpHost::{
     server_seq: 0L,
-    server_info: @ahp.ServerInfo::{ name: server_name, version: server_version },
-    root_state: @ahp.RootState::{ agents: [agent], active_sessions: 0 },
+    server_info: @ahp.ServerInfo::{
+      name: server_name,
+      version: server_version,
+    },
+    root_state: @ahp.RootState::{ agents: [agent], active_sessions: 0, },
     default_directory,
     allowed_roots: roots,
     path_style: Some(path_style),
@@ -122,9 +132,11 @@ pub fn AhpHost::new(
     next_conn_id: 1,
     next_chat_seq: 1,
     next_part_seq: 1,
-    clients: {},
-    sessions: {},
-    chats: {},
+    clients: Map([]),
+    sessions: Map([]),
+    chats: Map([]),
+    creating_sessions: Map([]),
+    cancelled_creations: Set([]),
   }
 }
 
@@ -267,7 +279,7 @@ pub async fn AhpHost::update_agent_models(
   for i = 0; i < next_agents.length(); i = i + 1 {
     let agent = next_agents[i]
     if agent.provider == provider && agent.models != models {
-      next_agents[i] = @ahp.AgentInfo::{ ..agent, models }
+      next_agents[i] = @ahp.AgentInfo::{ ..agent, models, }
       changed = true
       break
     }
@@ -297,6 +309,17 @@ pub fn AhpHost::session_config_defaults(self : AhpHost) -> Map[String, Json] {
 }
 
 ///|
+fn AhpHost::materialized_session_count(self : AhpHost) -> Int32 {
+  let mut count = 0
+  for _, session in self.sessions {
+    if session.draft_owner_client_id is None {
+      count += 1
+    }
+  }
+  count
+}
+
+///|
 /// 更新指定 `chat_channel` 及其所属会话的标题并广播给所有订阅者。
 pub async fn AhpHost::update_chat_and_session_title(
   self : AhpHost,
@@ -311,6 +334,8 @@ pub async fn AhpHost::update_chat_and_session_title(
       session.resource,
       @ahp.action_session_title_changed(title),
     )
+    let _ = refresh_session_summary_from_chat(session, chat)
+    self.materialize_session(session)
   }
   self.sync_chat_summary(chat)
 }
@@ -368,7 +393,10 @@ pub fn AhpHost::root_snapshot(self : AhpHost) -> @ahp.Snapshot {
 }
 
 ///|
-pub fn AhpHost::snapshot_for(self : AhpHost, channel : String) -> @ahp.Snapshot? {
+pub fn AhpHost::snapshot_for(
+  self : AhpHost,
+  channel : String,
+) -> @ahp.Snapshot? {
   if channel == @ahp.root_channel {
     return Some(self.root_snapshot())
   }
@@ -405,18 +433,11 @@ fn session_to_summary(session : SessionRecord) -> @ahp.SessionSummary {
 }
 
 ///|
-async fn AhpHost::broadcast(
-  self : AhpHost,
-  channel : String,
+async fn send_to_targets(
+  targets : Array[@rpc.Endpoint],
   meth : String,
   params : Json,
 ) -> Unit {
-  let targets : Array[@rpc.Endpoint] = []
-  for _, client in self.clients {
-    if client.initialized && client.subscriptions.contains(channel) {
-      targets.push(client.endpoint)
-    }
-  }
   // 为单个订阅者的 notify 设置 2s 超时，防止单个卡死的慢连接拖垮全局广播与流式输出
   for ep in targets {
     let _ = @async.with_timeout_opt(2000, async fn() {
@@ -430,6 +451,60 @@ async fn AhpHost::broadcast(
       }
     }
   }
+}
+
+///|
+async fn AhpHost::broadcast(
+  self : AhpHost,
+  channel : String,
+  meth : String,
+  params : Json,
+) -> Unit {
+  let targets : Array[@rpc.Endpoint] = []
+  for _, client in self.clients {
+    if client.initialized && client.subscriptions.contains(channel) {
+      targets.push(client.endpoint)
+    }
+  }
+  send_to_targets(targets, meth, params)
+}
+
+///|
+async fn AhpHost::notify_client(
+  self : AhpHost,
+  target_client_id : String,
+  channel : String,
+  meth : String,
+  params : Json,
+) -> Unit {
+  let targets : Array[@rpc.Endpoint] = []
+  for _, client in self.clients {
+    if client.initialized &&
+      client.client_id == target_client_id &&
+      client.subscriptions.contains(channel) {
+      targets.push(client.endpoint)
+    }
+  }
+  send_to_targets(targets, meth, params)
+}
+
+///|
+async fn AhpHost::broadcast_except_client(
+  self : AhpHost,
+  excluded_client_id : String,
+  channel : String,
+  meth : String,
+  params : Json,
+) -> Unit {
+  let targets : Array[@rpc.Endpoint] = []
+  for _, client in self.clients {
+    if client.initialized &&
+      client.client_id != excluded_client_id &&
+      client.subscriptions.contains(channel) {
+      targets.push(client.endpoint)
+    }
+  }
+  send_to_targets(targets, meth, params)
 }
 
 ///|
@@ -470,11 +545,10 @@ async fn AhpHost::apply_and_broadcast_action(
 }
 
 ///|
-async fn AhpHost::sync_chat_summary(
-  self : AhpHost,
+fn refresh_session_summary_from_chat(
+  session : SessionRecord,
   chat : ChatRecord,
-) -> Unit {
-  guard self.sessions.get(chat.session_resource) is Some(session) else { return }
+) -> @ahp.ChatSummary {
   let summary = chat.state.to_summary()
   let mut updated = false
   for i = 0; i < session.state.chats.length(); i = i + 1 {
@@ -494,6 +568,59 @@ async fn AhpHost::sync_chat_summary(
     activity,
   )
   session.modified_at = chat.state.modified_at
+  summary
+}
+
+///|
+/// 将 VS Code 预创建草稿会话物化为正式共享会话，并向其他窗口补发 `root/sessionAdded`。
+async fn AhpHost::materialize_session(
+  self : AhpHost,
+  session : SessionRecord,
+) -> Unit {
+  guard session.draft_owner_client_id is Some(owner_id) else { return }
+  session.draft_owner_client_id = None
+  self.apply_and_broadcast_action(
+    @ahp.root_channel,
+    @ahp.action_root_active_sessions_changed(self.materialized_session_count()),
+  )
+  self.broadcast_except_client(
+    owner_id,
+    @ahp.root_channel,
+    "root/sessionAdded",
+    Json::object({
+      "channel": Json::string(@ahp.root_channel),
+      "summary": session_to_summary(session).to_json(),
+    }),
+  )
+}
+
+///|
+async fn AhpHost::publish_root_session_summary(
+  self : AhpHost,
+  session : SessionRecord,
+  changes : Json,
+) -> Unit {
+  let payload = Json::object({
+    "channel": Json::string(@ahp.root_channel),
+    "session": Json::string(session.resource),
+    "changes": changes,
+  })
+  match session.draft_owner_client_id {
+    Some(owner_id) =>
+      self.notify_client(
+        owner_id, @ahp.root_channel, "root/sessionSummaryChanged", payload,
+      )
+    None =>
+      self.broadcast(@ahp.root_channel, "root/sessionSummaryChanged", payload)
+  }
+}
+
+///|
+async fn AhpHost::sync_chat_summary(self : AhpHost, chat : ChatRecord) -> Unit {
+  guard self.sessions.get(chat.session_resource) is Some(session) else {
+    return
+  }
+  let summary = refresh_session_summary_from_chat(session, chat)
 
   let chat_changes = Json::object({
     "title": Json::string(summary.title),
@@ -511,13 +638,5 @@ async fn AhpHost::sync_chat_summary(
     "modifiedAt": Json::string(session.modified_at),
     "chats": Json::array(session.state.chats.map(c => c.to_json())),
   })
-  self.broadcast(
-    @ahp.root_channel,
-    "root/sessionSummaryChanged",
-    Json::object({
-      "channel": Json::string(@ahp.root_channel),
-      "session": Json::string(session.resource),
-      "changes": root_changes,
-    }),
-  )
+  self.publish_root_session_summary(session, root_changes)
 }

@@ -8,7 +8,7 @@ async fn with_ephemeral_ws_server(
   allowed_origins~ : Array[String] = [],
   wire_tap~ : Bool = false,
   on_log? : (String) -> Unit,
-  body : async (Int, String, String) -> Unit,
+  body : async (Int32, String, String) -> Unit,
 ) -> Unit {
   let config = @ahp_ws.ServerConfig::{
     host: "127.0.0.1",
@@ -67,10 +67,7 @@ async test "GET /healthz returns 200 ok JSON and unknown paths return 404" {
     assert_eq(res.code, 200)
     assert_eq(
       @json.parse(body.text()),
-      Json::object({
-        "ok": Json::boolean(true),
-        "serverSeq": Json::number(0.0),
-      }),
+      Json::object({ "ok": Json::boolean(true), "serverSeq": Json::number(0.0) }),
     )
     let (missing, _) = @http.get("http://127.0.0.1:\{port}/unknown")
     assert_eq(missing.code, 404)
@@ -135,7 +132,10 @@ async test "with_ws_client authenticates and streams custom AhpHost turn over lo
         "ws://127.0.0.1:\{port}/ahp?tkn=ws-secret",
       )
       defer ws_tkn.close()
-      let ep_tkn = @ahp_ws.endpoint_from_websocket(ws_tkn, timeout_ms=Some(2000))
+      let ep_tkn = @ahp_ws.endpoint_from_websocket(
+        ws_tkn,
+        timeout_ms=Some(2000),
+      )
       let client_tkn = @ahp_client.AhpClient::from_endpoint(ep_tkn)
       @async.with_task_group(async fn(group) {
         group.spawn_bg(no_wait=true, async fn() { client_tkn.run() })
@@ -153,7 +153,9 @@ async test "with_ws_client authenticates and streams custom AhpHost turn over lo
       @ahp_ws.with_ws_client(
         "ws://127.0.0.1:\{port}/ahp",
         auth_token="ws-secret",
-        on_action=env => { let _ = actions.try_put(env) },
+        on_action=env => {
+          let _ = actions.try_put(env)
+        },
         async fn(client) {
           let init = client.initialize()
           assert_eq(init.protocol_version, "1.2.0")
@@ -177,15 +179,12 @@ async test "with_ws_client authenticates and streams custom AhpHost turn over lo
               }
             }
           }
-          assert_eq(
-            chat.turns[0].response_parts,
-            [
-              @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
-                id: "part-1",
-                content: "WS echo: hello sdk",
-              }),
-            ],
-          )
+          assert_eq(chat.turns[0].response_parts, [
+            @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+              id: "part-1",
+              content: "WS echo: hello sdk",
+            }),
+          ])
         },
       )
     },
@@ -207,10 +206,9 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
     async fn(port, _token, ws_url) {
       // 未在白名单的网页 Origin 必须被 403 拒绝（防御 CSWSH）并记录日志
       let evil_rejected : Bool = try {
-        let ws = @websocket.connect(
-          ws_url,
-          headers={ "origin": "https://evil.example.com" },
-        )
+        let ws = @websocket.connect(ws_url, headers={
+          "origin": "https://evil.example.com",
+        })
         ws.close()
         false
       } catch {
@@ -220,10 +218,9 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
       assert_true(evil_rejected)
 
       // VS Code Agents Window（Electron 渲染进程）默认 Origin 正常通过
-      let ws_vscode = @websocket.connect(
-        ws_url,
-        headers={ "origin": @ahp_ws.default_vscode_origin },
-      )
+      let ws_vscode = @websocket.connect(ws_url, headers={
+        "origin": @ahp_ws.default_vscode_origin,
+      })
       defer ws_vscode.close()
       let ep_vscode = @ahp_ws.endpoint_from_websocket(
         ws_vscode,
@@ -240,10 +237,9 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
       })
 
       // 显式白名单内的 Origin 正常通过
-      let ws_ok = @websocket.connect(
-        ws_url,
-        headers={ "origin": "https://trusted.local" },
-      )
+      let ws_ok = @websocket.connect(ws_url, headers={
+        "origin": "https://trusted.local",
+      })
       defer ws_ok.close()
       let ep = @ahp_ws.endpoint_from_websocket(ws_ok, timeout_ms=Some(2000))
       let client = @ahp_client.AhpClient::from_endpoint(ep)
@@ -261,6 +257,275 @@ async test "WebSocket /ahp rejects untrusted browser Origin with 403 and allows 
   assert_true(
     logs
     .iter()
-    .any(l => l.contains("rejected 403 forbidden origin: https://evil.example.com")),
+    .any(l => {
+      l.contains("rejected 403 forbidden origin: https://evil.example.com")
+    }),
   )
+}
+
+///|
+async test "two WebSocket clients stay synchronized on the same session and chat" {
+  let host = @ahp_host.AhpHost::from_turn_handler(
+    provider="sync-ws",
+    display_name="Sync WS Agent",
+    async fn(ctx, req) {
+      ctx.emit_markdown("Synced: \{req.text}")
+      ctx.complete()
+    },
+  )
+
+  with_ephemeral_ws_server(host, async fn(_port, _token, ws_url) {
+    let actions_a : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
+      kind=Unbounded,
+    )
+    let actions_b : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
+      kind=Unbounded,
+    )
+
+    @ahp_ws.with_ws_client(
+      ws_url,
+      client_id="ws-client-a",
+      on_action=env => {
+        let _ = actions_a.try_put(env)
+      },
+      async fn(client_a) {
+        @ahp_ws.with_ws_client(
+          ws_url,
+          client_id="ws-client-b",
+          on_action=env => {
+            let _ = actions_b.try_put(env)
+          },
+          async fn(client_b) {
+            let _ = client_a.initialize()
+            let _ = client_b.initialize()
+
+            client_a.create_session("sync-ws:/shared-ws", provider="sync-ws")
+            let sess_a = @ahp.SessionState::from_json(
+              client_a.subscribe("sync-ws:/shared-ws").state,
+            )
+            let chat_uri = sess_a.default_chat
+            let mut chat_a = @ahp.ChatState::from_json(
+              client_a.subscribe(chat_uri).state,
+            )
+            let mut chat_b = @ahp.ChatState::from_json(
+              client_b.subscribe(chat_uri).state,
+            )
+
+            // 客户端 A 发起对话，验证客户端 A 和客户端 B 通过 WebSocket 广播归并出完全一致的状态
+            let _ = client_a.start_turn(chat_uri, "ws-sync-t1", "multi window")
+            for ;; {
+              let env = actions_a.get()
+              if env.channel == chat_uri {
+                chat_a = @ahp.reduce_chat(chat_a, env.action)
+                if chat_a.turns.length() == 1 {
+                  break
+                }
+              }
+            }
+            for ;; {
+              let env = actions_b.get()
+              if env.channel == chat_uri {
+                chat_b = @ahp.reduce_chat(chat_b, env.action)
+                if chat_b.turns.length() == 1 {
+                  break
+                }
+              }
+            }
+            assert_eq(chat_a.turns, chat_b.turns)
+            assert_eq(chat_b.turns[0].response_parts, [
+              @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+                id: "part-1",
+                content: "Synced: multi window",
+              }),
+            ])
+          },
+        )
+      },
+    )
+  })
+}
+
+///|
+async test "two WebSocket clients synchronize cross-window tool confirmation without selectedOptionId and truncation" {
+  let host = @ahp_host.AhpHost::from_turn_handler(
+    provider="approval-ws",
+    display_name="Approval WS Agent",
+    async fn(ctx, req) {
+      if req.turn_id == "t-approve" {
+        let decision = ctx.request_tool_approval(
+          "tc-1",
+          "read_file",
+          "Read README.md",
+          [
+            @ahp_host.PermissionChoice::{
+              id: "allow_once",
+              label: "Allow",
+              is_approve: true,
+            },
+            @ahp_host.PermissionChoice::{
+              id: "deny_once",
+              label: "Deny",
+              is_approve: false,
+            },
+          ],
+        )
+        let label = match decision {
+          Approved(Some(id)) => "approved:\{id}"
+          Approved(None) => "approved:none"
+          Denied(Some(id)) => "denied:\{id}"
+          Denied(None) => "denied:none"
+          Cancelled => "cancelled"
+        }
+        ctx.complete_tool("tc-1", true, "Read README.md", output_text=label)
+        ctx.emit_markdown("Result: \{label}")
+      } else {
+        ctx.emit_markdown("Follow-up: \{req.text}")
+      }
+      ctx.complete()
+    },
+  )
+
+  with_ephemeral_ws_server(host, async fn(_port, _token, ws_url) {
+    let actions_a : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
+      kind=Unbounded,
+    )
+    let actions_b : @aqueue.Queue[@ahp.ActionEnvelope] = @aqueue.Queue(
+      kind=Unbounded,
+    )
+
+    @ahp_ws.with_ws_client(
+      ws_url,
+      client_id="ws-approve-a",
+      on_action=env => {
+        let _ = actions_a.try_put(env)
+      },
+      async fn(client_a) {
+        @ahp_ws.with_ws_client(
+          ws_url,
+          client_id="ws-approve-b",
+          on_action=env => {
+            let _ = actions_b.try_put(env)
+          },
+          async fn(client_b) {
+            let _ = client_a.initialize()
+            let _ = client_b.initialize()
+
+            client_a.create_session(
+              "approval-ws:/shared",
+              provider="approval-ws",
+            )
+            let sess_a = @ahp.SessionState::from_json(
+              client_a.subscribe("approval-ws:/shared").state,
+            )
+            let chat_uri = sess_a.default_chat
+            let mut chat_a = @ahp.ChatState::from_json(
+              client_a.subscribe(chat_uri).state,
+            )
+            let mut chat_b = @ahp.ChatState::from_json(
+              client_b.subscribe(chat_uri).state,
+            )
+
+            // 窗口 A 发起 Turn 1，窗口 B 在未传 selectedOptionId 的情况下点击 Allow
+            let _ = client_a.start_turn(chat_uri, "t-approve", "read readme")
+            let mut b_confirmed = false
+            for ;; {
+              let env = actions_b.get()
+              if env.channel == chat_uri {
+                chat_b = @ahp.reduce_chat(chat_b, env.action)
+                if env.action is Object(act) &&
+                  act.get("type") == Some(Json::string("chat/toolCallReady")) &&
+                  !b_confirmed {
+                  b_confirmed = true
+                  let _ = client_b.confirm_tool_call(
+                    chat_uri, "t-approve", "tc-1", true,
+                  )
+                }
+                if chat_b.turns.length() == 1 {
+                  break
+                }
+              }
+            }
+            for ;; {
+              let env = actions_a.get()
+              if env.channel == chat_uri {
+                chat_a = @ahp.reduce_chat(chat_a, env.action)
+                if chat_a.turns.length() == 1 {
+                  break
+                }
+              }
+            }
+
+            assert_true(b_confirmed)
+            assert_eq(chat_a.turns, chat_b.turns)
+            guard chat_b.turns[0].response_parts[0]
+              is @ahp.ResponsePart::ToolCall(tc) else {
+              abort("expected ToolCall part")
+            }
+            assert_eq(tc.status, "completed")
+            assert_eq(tc.success, Some(true))
+            assert_eq(
+              chat_b.turns[0].response_parts[1],
+              @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+                id: "part-1",
+                content: "Result: approved:allow_once",
+              }),
+            )
+
+            // 窗口 B 截断历史后发起后续轮次，双端应再次收敛到一致状态
+            let _ = client_b.dispatch(chat_uri, @ahp.action_chat_truncated())
+            for ;; {
+              let env = actions_b.get()
+              if env.channel == chat_uri {
+                chat_b = @ahp.reduce_chat(chat_b, env.action)
+                if env.action is Object(act) &&
+                  act.get("type") == Some(Json::string("chat/truncated")) {
+                  break
+                }
+              }
+            }
+            for ;; {
+              let env = actions_a.get()
+              if env.channel == chat_uri {
+                chat_a = @ahp.reduce_chat(chat_a, env.action)
+                if env.action is Object(act) &&
+                  act.get("type") == Some(Json::string("chat/truncated")) {
+                  break
+                }
+              }
+            }
+            assert_eq(chat_a.turns.length(), 0)
+            assert_eq(chat_b.turns.length(), 0)
+
+            let _ = client_b.start_turn(chat_uri, "t-follow", "after reset")
+            for ;; {
+              let env = actions_a.get()
+              if env.channel == chat_uri {
+                chat_a = @ahp.reduce_chat(chat_a, env.action)
+                if chat_a.turns.length() == 1 {
+                  break
+                }
+              }
+            }
+            for ;; {
+              let env = actions_b.get()
+              if env.channel == chat_uri {
+                chat_b = @ahp.reduce_chat(chat_b, env.action)
+                if chat_b.turns.length() == 1 {
+                  break
+                }
+              }
+            }
+            assert_eq(chat_a.turns, chat_b.turns)
+            assert_eq(
+              chat_a.turns[0].response_parts[0],
+              @ahp.ResponsePart::Markdown(@ahp.MarkdownPart::{
+                id: "part-2",
+                content: "Follow-up: after reset",
+              }),
+            )
+          },
+        )
+      },
+    )
+  })
 }
