@@ -7,7 +7,8 @@
 priv struct LaunchOptions {
   workspace : String?
   user_data_dir : String?
-  port : Int
+  windows : Int32
+  port : Int32
   auth_token : String
   provider : String
   display_name : String
@@ -62,9 +63,7 @@ fn print_usage() -> Unit {
     "vscode_launch — Start agy-ahp and open VS Code Agents Window on a workspace",
   )
   println("")
-  println(
-    "Usage: moon run examples/vscode_launch -- [options] [workspace_dir]",
-  )
+  println("Usage: moon run examples/vscode_launch -- [options] [workspace_dir]")
   println(
     "  [workspace_dir]       Target workspace folder (default: current directory)",
   )
@@ -73,6 +72,9 @@ fn print_usage() -> Unit {
   )
   println(
     "  --user-data-dir <dir> Isolated VS Code profile dir (default: auto temp dir)",
+  )
+  println(
+    "  --windows <count>     Number of isolated VS Code windows to launch (1..8, default: 1)",
   )
   println(
     "  --port <port>         AHP listen port (default: 0 = auto free port)",
@@ -107,7 +109,7 @@ fn print_usage() -> Unit {
 }
 
 ///|
-fn parse_port(raw : String) -> Int? {
+fn parse_port(raw : String) -> Int32? {
   if raw.length() == 0 {
     return None
   }
@@ -127,7 +129,7 @@ fn parse_port(raw : String) -> Int? {
 ///|
 fn require_arg_value(
   args : Array[String],
-  i : Int,
+  i : Int32,
   flag : String,
 ) -> String raise Failure {
   if i + 1 >= args.length() {
@@ -140,6 +142,7 @@ fn require_arg_value(
 fn parse_launch_args(args : Array[String]) -> LaunchOptions raise Failure {
   let mut workspace : String? = None
   let mut user_data_dir : String? = None
+  let mut windows = 1
   let mut port = 0
   let mut provider = "antigravity"
   let mut display_name = "Antigravity (agy-ahp)"
@@ -168,6 +171,14 @@ fn parse_launch_args(args : Array[String]) -> LaunchOptions raise Failure {
       }
       "--user-data-dir" => {
         user_data_dir = Some(require_arg_value(args, i, "--user-data-dir"))
+        i += 1
+      }
+      "--windows" => {
+        let raw = require_arg_value(args, i, "--windows")
+        match parse_port(raw) {
+          Some(parsed) if parsed >= 1 && parsed <= 8 => windows = parsed
+          _ => fail("invalid --windows count '\{raw}' (expected 1..8)")
+        }
         i += 1
       }
       "--port" => {
@@ -224,6 +235,7 @@ fn parse_launch_args(args : Array[String]) -> LaunchOptions raise Failure {
   LaunchOptions::{
     workspace,
     user_data_dir,
+    windows,
     port,
     auth_token,
     provider,
@@ -333,8 +345,8 @@ fn build_vscode_command(
   workspace : String,
 ) -> (String, Array[String]) {
   let vscode_args : Array[String] = [
-    "--agents", "--skip-sessions-welcome", "--new-window", "--user-data-dir",
-    profile_dir, workspace,
+    "--agents", "--skip-sessions-welcome", "--new-window", "--user-data-dir", profile_dir,
+    workspace,
   ]
   if code_cmd == "code" ||
     code_cmd.has_suffix(".cmd") ||
@@ -359,8 +371,8 @@ fn build_vscode_command(
   (
     code_cmd,
     [
-      "--agents", "--skip-sessions-welcome", "--new-window", "--user-data-dir",
-      profile_dir, workspace,
+      "--agents", "--skip-sessions-welcome", "--new-window", "--user-data-dir", profile_dir,
+      workspace,
     ],
   )
 }
@@ -403,7 +415,7 @@ fn log_with_timestamp(line : String) -> Unit {
 fn format_elapsed_tenths(elapsed_ms : Int64) -> String {
   let clamped = if elapsed_ms < 0L { 0L } else { elapsed_ms }
   let secs = clamped / 1000L
-  let tenths = (clamped % 1000L) / 100L
+  let tenths = clamped % 1000L / 100L
   "\{secs}.\{tenths}s"
 }
 
@@ -470,7 +482,9 @@ async fn launch_vscode(
       "[warn] VS Code launcher exited with code \{exit_code}. Bridge server is still running.\n",
     )
   } else {
-    println("VS Code Agents Window launched. Press Ctrl+C here to stop agy-ahp.")
+    println(
+      "VS Code Agents Window launched. Press Ctrl+C here to stop agy-ahp.",
+    )
   }
 }
 
@@ -487,19 +501,44 @@ async fn serve_and_launch(
 
   let actual_port = srv.port()
   let address = srv.vscode_address()
-  let profile_dir = match opts.user_data_dir {
-    Some(dir) => {
-      @fs.mkdir(dir, recursive=true, allow_exist=true)
-      @fs.realpath(dir)
+  let profile_dirs : Array[String] = []
+  let settings_paths : Array[String] = []
+  if opts.windows == 1 {
+    let dir = match opts.user_data_dir {
+      Some(base) => {
+        @fs.mkdir(base, recursive=true, allow_exist=true)
+        @fs.realpath(base)
+      }
+      None => @fs.tmpdir(prefix="agy-ahp-vscode-")
     }
-    None => @fs.tmpdir(prefix="agy-ahp-vscode-")
+    let settings_path = write_vscode_profile_settings(
+      dir,
+      address~,
+      name=opts.display_name,
+      disable_skills=opts.disable_skills,
+    )
+    profile_dirs.push(dir)
+    settings_paths.push(settings_path)
+  } else {
+    for idx = 1; idx <= opts.windows; idx = idx + 1 {
+      let dir = match opts.user_data_dir {
+        Some(base) => {
+          let numbered = "\{base}-\{idx}"
+          @fs.mkdir(numbered, recursive=true, allow_exist=true)
+          @fs.realpath(numbered)
+        }
+        None => @fs.tmpdir(prefix="agy-ahp-vscode-w\{idx}-")
+      }
+      let settings_path = write_vscode_profile_settings(
+        dir,
+        address~,
+        name=opts.display_name,
+        disable_skills=opts.disable_skills,
+      )
+      profile_dirs.push(dir)
+      settings_paths.push(settings_path)
+    }
   }
-  let settings_path = write_vscode_profile_settings(
-    profile_dir,
-    address~,
-    name=opts.display_name,
-    disable_skills=opts.disable_skills,
-  )
 
   let mode_label = if opts.mock_mode {
     "Mock Host"
@@ -515,21 +554,32 @@ async fn serve_and_launch(
   println("  Workspace     : \{workspace}")
   println("  AHP WebSocket : \{srv.ws_url()}")
   println("  Health check  : http://127.0.0.1:\{actual_port}/healthz")
-  println("  VS Code dir   : \{profile_dir}")
-  println("  Settings file : \{settings_path}")
+  if opts.windows == 1 {
+    println("  VS Code dir   : \{profile_dirs[0]}")
+    println("  Settings file : \{settings_paths[0]}")
+  } else {
+    for i = 0; i < profile_dirs.length(); i = i + 1 {
+      println("  VS Code dir #\{i + 1}: \{profile_dirs[i]}")
+      println("  Settings    #\{i + 1}: \{settings_paths[i]}")
+    }
+  }
   println("  VS Code skills: \{skills_note}")
 
   if opts.no_launch {
-    println(
-      "  Manual launch : \{opts.code_cmd} --agents --skip-sessions-welcome --new-window --user-data-dir \"\{profile_dir}\" \"\{workspace}\"",
-    )
+    for dir in profile_dirs {
+      println(
+        "  Manual launch : \{opts.code_cmd} --agents --skip-sessions-welcome --new-window --user-data-dir \"\{dir}\" \"\{workspace}\"",
+      )
+    }
   }
 
   @async.with_task_group(async fn(group) {
     if !opts.no_launch {
-      group.spawn_bg(no_wait=true, async fn() {
-        launch_vscode(opts.code_cmd, profile_dir, workspace)
-      })
+      for dir in profile_dirs {
+        group.spawn_bg(no_wait=true, async fn() {
+          launch_vscode(opts.code_cmd, dir, workspace)
+        })
+      }
     }
     srv.run()
   })

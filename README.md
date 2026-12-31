@@ -16,6 +16,19 @@ English | [简体中文](README.zh-CN.md)
 - **Universal ACP → AHP Bridge**: Works out of the box with `agy acp` and can wrap any other ACP v1 CLI coding agent via `--acp-cmd` and `--acp-arg`.
 - **First MoonBit SDK for Agent Host Protocol**: Provides both client and server building blocks alongside official TypeScript, Go, Kotlin, Swift, Rust, and .NET AHP libraries.
 
+## Feature Matrix
+
+| Category | Capabilities |
+| :--- | :--- |
+| **AHP 1.2.0 Core Protocol & SDK** | Pure MoonBit, zero-I/O protocol library in `ahp/` covering SemVer `initialize` negotiation, JSON-RPC 2.0 encoding/decoding, and pure state reducers for the `root`, `session`, and `chat` channels. Paired with modular `ahp_client`, `ahp_host`, and `ahp_ws` packages so MoonBit developers can build custom Agent Hosts, protocol test doubles, or bridge tools. |
+| **Generic ACP v1 Client & Native Bridge** | Compiles to a single native executable with no Node.js or Python runtime required. Drives stdio line-delimited JSON-RPC for `agy acp` out of the box or any other ACP v1 CLI coding agent such as `pi-acp` via `--acp-cmd`, handling tool permission requests from the upstream agent. Authenticates before binding the port and reuses a prewarmed shared process for ~115ms new-session startup. |
+| **Native WebSocket Server & Multi-Client Sync** | Built on `moonbitlang/async` exposing `/ahp` and `/healthz`. Supports creating, listing, subscribing, reconnecting, and disposing sessions. Multiple VS Code windows or AHP clients can subscribe to the same session simultaneously and stay synchronized in real time via monotonically ordered `serverSeq` broadcasts and reducer state snapshots. |
+| **Streaming Chat, Tools & Model Controls** | Real-time streaming Markdown replies, reasoning thoughts, tool call status updates, and token usage reporting. Forwards tool execution confirmations to VS Code for interactive `Allow` / `Deny` approval. Supports switching across all Antigravity models, changing Thinking Level and Mode mid-conversation, VS Code's native `1M` context window meter, and zero-token `/context` and `/quota` commands. |
+| **Protocol Scope: Supported** | `ping`, `initialize` version negotiation, `reconnect` snapshot recovery, `subscribe` / `unsubscribe` with graceful fallback when clients request flow control, `listSessions`, `createSession`, `disposeSession`, `fetchTurns`, `resolveSessionConfig`, read-only workspace browsing via `resourceResolve` / `resourceList` / `resourceRead`, and `dispatchAction` for `chat/turnStarted`, `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/draftChanged`, `chat/isReadChanged`, `chat/isArchivedChanged`, `chat/truncated`, `chat/configChanged`, `session/configChanged`, `session/titleChanged`, `session/activeClientSet`, `session/activeClientRemoved`, `session/isReadChanged`, `session/isArchivedChanged`, and `root/configChanged`. |
+| **Protocol Scope: Out of Scope** | Unimplemented methods return standard JSON-RPC `MethodNotFound` or `InvalidParams` errors: SQLite persistence and replay buffer, writable filesystem APIs and file watchers, Git changesets, remote terminals, multimodal attachments, `/` completions, multi-chat branching, and windowed flow control. |
+| **Local Security & Reliability** | Listens on localhost `127.0.0.1:18765` by default. Enforces mandatory token authentication by auto-generating a random token on startup and appending it to the URL. Strictly limits file browsing to allowed workspace folders and blocks symbolic links pointing outside them. Rejects unauthorized browser origins, hides raw prompt and tool traffic unless `--verbose` is set, isolates per-connection errors, and guards broadcasts and approvals with timeouts. |
+| **Tests, Cross-Platform CI & Examples** | 74 pure MoonBit unit tests and offline WebSocket end-to-end tests, verified by Linux, macOS, and Windows GitHub Actions CI. Includes ready-to-run examples `client_demo`, `custom_host`, `vscode_launch`, and `multi_client_demo`, plus direct bridging to `pi-acp`. |
+
 ## Demos
 
 ### 1. Real MoonBit Bugfix + Interactive Tool Approval
@@ -26,7 +39,15 @@ Antigravity reads the workspace, pops up VS Code's native `Allow` / `Deny` tool 
 
 [Full HD MP4](docs/media/05-real-bugfix-demo.mp4) · [Tool Approval Screenshot](docs/media/05-real-bugfix-approval.png) · [Fix Verified Screenshot](docs/media/05-real-bugfix-done.png)
 
-### 2. Built-in Zero-Token `/context` & `/quota` Commands
+### 2. Multi-Client Real-Time State Sync & Cross-Window Tool Approval
+
+Launch two side-by-side VS Code Agents Windows connected to the same `agy-ahp` bridge via `moon run examples/multi_client_demo -- /path/to/workspace`. Send Turn 1 in the left window and the session immediately appears in the right window's sidebar with synchronized title updates, streaming thoughts, and tool confirmation cards; click **`Allow`** in the right window to unblock both windows in lockstep, then send Turn 2 from the right window and approve its tool call from the left window.
+
+![Multi-client real-time state sync and cross-window tool approval demo](docs/media/08-multi-client-sync-demo.gif)
+
+[Full HD MP4](docs/media/08-multi-client-sync-demo.mp4)
+
+### 3. Built-in Zero-Token `/context` & `/quota` Commands
 
 Type `/context` to inspect live context window usage and cumulative token counts, or type `/quota` or `/usage` to check Google Antigravity's Weekly and 5-Hour remaining limits without spending any model tokens.
 
@@ -34,33 +55,29 @@ Type `/context` to inspect live context window usage and cumulative token counts
 
 [Full HD MP4](docs/media/06-config-context-quota-demo.mp4) · [`/context` Screenshot](docs/media/06-slash-context.png) · [`/quota` Screenshot](docs/media/06-slash-quota.png)
 
-### 3. Google Antigravity Model Directory & Workspace Chat
+### 4. Google Antigravity Model Directory & Workspace Chat
 
-Browse and switch across all 8 Antigravity models directly inside VS Code Agents Window.
+Browse and switch across all Antigravity models directly inside VS Code Agents Window.
 
 ![Google Antigravity model picker and workspace chat demo](docs/media/04-agy-acp-demo.gif)
 
 [Full HD MP4](docs/media/04-agy-acp-demo.mp4) · [Model Picker Screenshot](docs/media/04-agy-acp-models.png) · [Chat Screenshot](docs/media/04-agy-acp-chat.png)
 
-### 4. Custom MoonBit AHP Host + Interactive Tool Approval
+### 5. Bridging Third-Party ACP Agents: `pi-acp` Tool Calls
+
+Connect `pi-acp` to VS Code Agents Window via `moon run examples/vscode_launch -- --acp-cmd pi-acp --provider pi --name "Pi"`. Pi runs `read` tool calls on `config.json` and `src/calc.mbt`, displays full tool inputs and outputs in VS Code, and summarizes the project version and exported MoonBit functions.
+
+![pi-acp tool call demo in VS Code Agents Window](docs/media/07-pi-acp-tool-call-demo.gif)
+
+[Full HD MP4](docs/media/07-pi-acp-tool-call-demo.mp4)
+
+### 6. Custom MoonBit AHP Host + Interactive Tool Approval
 
 Build a standalone custom agent in ~50 lines of MoonBit using `@ahp_host.AhpHost` and connect it directly to VS Code Agents Window — see `examples/custom_host`.
 
 ![Custom MoonBit AHP Host interactive tool approval demo](docs/media/03-custom-host-tool-approval.gif)
 
 [Full HD MP4](docs/media/03-custom-host-tool-approval.mp4) · [Approval Card Screenshot](docs/media/03-custom-host-tool-approval.png) · [Approved Result Screenshot](docs/media/03-custom-host-approved.png)
-
-## Feature Matrix
-
-| Category | Capabilities |
-| :--- | :--- |
-| **ACP → AHP Bridge** | Native single-file executable with no Node.js or Python runtime required. Connects **VS Code Agents Window** over WebSocket AHP 1.2.0 to **Google Antigravity** or any ACP v1 CLI agent via `--acp-cmd`. Verifies authentication before opening the port and reuses a prewarmed shared process for ~115ms new-session startup. |
-| **Interactive Chat & Controls** | Live streaming Markdown replies and reasoning thoughts. Native VS Code `Allow` / `Deny` tool approval cards. Switch across all 8 Antigravity models with VS Code's native `1M` context-window meter, and change Thinking Level or Mode mid-conversation. Includes zero-token `/context` to inspect live context usage and `/quota` or `/usage` to check Weekly and 5-Hour remaining limits. |
-| **MoonBit AHP 1.2.0 SDK** | Modular 4-package SDK covering `ahp`, `ahp_client`, `ahp_host`, and `ahp_ws`. Provides zero-I/O typed protocol models and state reducers, transport-agnostic async Client and Host APIs, standalone JSON-RPC 2.0 framing in `rpc/`, and a WebSocket client/server adapter with `/healthz` and `/ahp` endpoints. |
-| **Protocol Scope: Supported** | `ping`, `initialize` version negotiation, `reconnect` snapshot recovery, `subscribe` / `unsubscribe` with graceful fallback when clients request flow control, `listSessions`, `createSession`, `disposeSession`, `fetchTurns`, `resolveSessionConfig`, read-only workspace browsing via `resourceResolve` / `resourceList` / `resourceRead`, and `dispatchAction` for `chat/turnStarted`, `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/draftChanged`, `chat/isReadChanged`, `chat/configChanged`, `session/configChanged`, `session/titleChanged`, `session/activeClientSet`, `session/isReadChanged`, `session/isArchivedChanged`, and `root/configChanged`. |
-| **Protocol Scope: Out of Scope** | Unsupported features return standard JSON-RPC errors where applicable: persistent SQLite session storage and replay buffer, writable filesystem APIs and file watchers, Git changesets, remote terminals, and windowed flow control. |
-| **Local Security & Reliability** | Listens on localhost `127.0.0.1:18765` by default. Enforces mandatory token authentication by auto-generating a random token on startup and appending it to the URL. Strictly limits file browsing to allowed workspace folders and blocks symbolic links pointing outside them. Rejects unauthorized browser tabs from connecting to the local WebSocket, hides raw prompt and tool traffic from terminal logs unless `--verbose` is set, isolates per-connection errors, and guards broadcasts and approvals with timeouts. |
-| **Cross-Platform & Examples** | Native Linux, macOS, and Windows support verified by 3-OS CI. Includes ready-to-run examples: `client_demo` for an end-to-end client walkthrough, `custom_host` for a custom MoonBit agent with tool approval, `vscode_launch` for one-command VS Code Agents Window startup, and direct bridging to third-party ACP agents such as `pi-acp`. |
 
 ## Architecture & Package Layout
 
@@ -86,7 +103,7 @@ VS Code Agents Window / AHP Client
 
 Prerequisites:
 - [MoonBit toolchain](https://www.moonbitlang.com/download/) with `moonc >= 1.0.0-rc3`.
-- [Google Antigravity CLI](https://antigravity.google/) signed in with `agy` on `$PATH`, or any ACP v1 CLI agent such as `pi-acp`. Not needed for `--mock` or `examples/client_demo`.
+- [Google Antigravity CLI](https://antigravity.google/) signed in with `agy` on `$PATH`, or any ACP v1 CLI agent such as `pi-acp`. Not needed for `--mock` or `examples/custom_host`.
 
 Add the SDK library to an existing MoonBit module:
 
@@ -268,11 +285,11 @@ async fn run_client() -> Unit {
 
 ## Runnable Examples
 
-See [`examples/README.md`](examples/README.md) for standalone reproducible demos — demos 1 and 2 work completely offline without `agy`:
+See [`examples/README.md`](examples/README.md) for standalone reproducible demos (`custom_host` works completely offline without `agy`):
 
 ```bash
-# 1. Self-contained WebSocket Client + custom AhpHost end-to-end streaming demo
-moon run examples/client_demo
+# 1. Real ACP-to-AHP client demo over loopback WebSocket (pass a custom prompt or use the built-in default)
+moon run examples/client_demo -- "Explain AHP in 3 bullet points"
 
 # 2. Custom MoonBit AHP Host on 127.0.0.1:18766/ahp with interactive tool approval
 moon run examples/custom_host
@@ -283,10 +300,13 @@ moon run cmd/main -- --acp-cmd pi-acp --provider pi --name "Pi"
 # 4. One-command launcher: starts agy-ahp and opens VS Code Agents Window on a workspace
 #    Automatically uses an isolated profile, skips the welcome modal, and disables local skills scan
 moon run examples/vscode_launch -- /path/to/workspace
+
+# 5. Interactive multi-client sync demo: opens 2 VS Code Agents Windows + a live MoonBit WebSocket observer
+moon run examples/multi_client_demo -- /path/to/workspace
 ```
 
 Additional screenshot: [`client_demo` Terminal](docs/media/01-client-demo.png).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Protocol specification and bridge design informed by [microsoft/agent-host-protocol](https://github.com/microsoft/agent-host-protocol) (MIT) and [formulahendry/ahp-acp-gateway](https://github.com/formulahendry/ahp-acp-gateway) (MIT); clean-room native MoonBit implementation, not a code port.

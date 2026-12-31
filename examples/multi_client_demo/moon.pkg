@@ -1,0 +1,23 @@
+// Multi-client synchronization demo:
+// Starts agy-ahp (default `agy acp`), launches two isolated VS Code Agents Windows
+// against the same server, and attaches a live MoonBit @ahp_client WebSocket observer
+// that prints real-time synchronized state transitions across all connected clients.
+
+import {
+  "fixpointofbeing/agy-ahp/ahp",
+  "fixpointofbeing/agy-ahp/ahp_client",
+  "fixpointofbeing/agy-ahp/ahp_host",
+  "fixpointofbeing/agy-ahp/ahp_ws",
+  "fixpointofbeing/agy-ahp/bridge",
+  "moonbitlang/async",
+  "moonbitlang/async/aqueue",
+  "moonbitlang/async/fs",
+  "moonbitlang/async/process",
+  "moonbitlang/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+
+supported_targets = "+native"
+
+pkgtype(kind: "executable")

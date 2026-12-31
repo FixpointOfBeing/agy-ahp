@@ -16,6 +16,19 @@
 - **通用 ACP → AHP 桥接器**：默认适配 `agy acp`，也可通过 `--acp-cmd` 与 `--acp-arg` 无缝桥接任意其他兼容 ACP v1 的 CLI 编程助手。
 - **MoonBit 生态首个 AHP 协议 SDK**：补齐官方 TypeScript / Go / Kotlin / Swift / Rust / .NET 之外的 MoonBit 客户端与服务端开发套件。
 
+## 功能矩阵
+
+| 分类 | 核心能力 |
+| :--- | :--- |
+| **AHP 1.2.0 核心协议库与 SDK** | 纯 MoonBit 实现零 I/O 协议核心包 `ahp/`，涵盖 `initialize` 版本协商、JSON-RPC 2.0 编解码以及 `root` / `session` / `chat` 三类核心通道的纯 Reducer 状态机；配套 `ahp_client`、`ahp_host`、`ahp_ws` 三个独立可复用包，便于构建自定义 Agent Host、协议测试桩或自动化桥接工具。 |
+| **通用 ACP v1 客户端与原生桥接** | 编译为原生单文件可执行程序，运行时零 Node.js 或 Python 依赖；基于 stdio 按行收发 JSON-RPC，默认拉起并管理 `agy acp`，也可通过 `--acp-cmd` 接入 `pi-acp` 等任意 ACP v1 命令行助手，支持上游 Agent 发起的工具权限审批请求；启动前完成登陆认证并常驻预热共享进程，新建会话延迟约 115ms。 |
+| **原生 WebSocket 服务端与多客户端同步** | 基于 `moonbitlang/async` 提供 `/ahp` 协议入口与 `/healthz` 健康检查，支持会话创建、列举、订阅、断线快照恢复与关闭；支持多个 VS Code 窗口或 AHP 客户端同时订阅同一会话，通过全局单调递增的 `serverSeq` 广播与状态快照实现多客户端实时状态同步。 |
+| **流式对话、工具审批与模型控制** | 支持实时 Markdown 文本流、思考过程、工具调用状态与 Token 用量上报；将命令或工具执行确认转发至 VS Code 原生 `Allow` / `Deny` 审批卡片；支持在 Antigravity 真实模型间切换、对话中途切换思考深度与工作模式、点亮原生 `1M` 上下文窗口指示器，以及零 Token 的 `/context` 上下文查询与 `/quota` 额度查询命令。 |
+| **协议范围：已支持** | 支持 `ping`、`initialize` 版本协商、`reconnect` 断线快照恢复、`subscribe` 与 `unsubscribe` 订阅并在客户端请求流控时自动优雅回退普通投递、`listSessions`、`createSession`、`disposeSession`、`fetchTurns`、`resolveSessionConfig`、只读工作区浏览 `resourceResolve` / `resourceList` / `resourceRead`，以及 `dispatchAction` 涵盖的 `chat/turnStarted`、`chat/turnCancelled`、`chat/toolCallConfirmed`、`chat/draftChanged`、`chat/isReadChanged`、`chat/isArchivedChanged`、`chat/truncated`、`chat/configChanged`、`session/configChanged`、`session/titleChanged`、`session/activeClientSet`、`session/activeClientRemoved`、`session/isReadChanged`、`session/isArchivedChanged` 与 `root/configChanged`。 |
+| **协议范围：暂不在本期** | 未实现方法按 JSON-RPC 规范返回 `MethodNotFound` 或 `InvalidParams`：SQLite 持久化存储与消息重放缓冲、文件写入与文件监听、Git 变更面板、远程终端、多模态附件、`/` 补全、多 Chat 分叉及窗口流控。 |
+| **本地安全与稳定性** | 默认仅允许本机 `127.0.0.1:18765` 访问；强制令牌鉴权，每次启动自动生成随机令牌并拼入连接 URL；严格将文件浏览限制在允许的工作区目录内并阻止通过符号链接越界读取外部文件；通过来源白名单阻止本机其他浏览器网页私连驱动 Agent；默认不在终端打印对话与工具原文，仅在开启 `--verbose` 时记录；单个连接异常互不影响，并对广播与审批设置超时保护。 |
+| **测试覆盖、跨平台 CI 与示例** | 提供 74 个纯 MoonBit 单元测试与离线 WebSocket 端到端测试；经 Linux、macOS 与 Windows 三平台自动 CI 验证；附带 `client_demo`、`custom_host`、`vscode_launch`、`multi_client_demo` 可运行示例及 `pi-acp` 对接示范。 |
+
 ## 实机演示
 
 ### 1. 真实 MoonBit 代码排障 + 交互式工具审批
@@ -26,7 +39,15 @@ Antigravity 读取工作区源码后，在运行 `moon test` 前弹出 VS Code �
 
 [高清 MP4](docs/media/05-real-bugfix-demo.mp4) · [工具审批截图](docs/media/05-real-bugfix-approval.png) · [修复验收截图](docs/media/05-real-bugfix-done.png)
 
-### 2. 内置零 Token 命令 `/context` 与 `/quota`
+### 2. 多客户端实时状态同步与跨窗口工具审批
+
+通过 `moon run examples/multi_client_demo -- /path/to/workspace` 同时打开两个并排的 VS Code Agents 窗口连接同一 `agy-ahp` 服务。在左窗口发送第 1 轮消息后，右窗口侧边栏立即同步出现新会话，标题刷新、思考过程、流式 Markdown 与工具审批卡片双端同步呈现；在右窗口点击 **`Allow`** 后双端同步放行并完成输出，随后在右窗口发起第 2 轮追问、并在左窗口反向点击 **`Allow`** 完成审批。
+
+![多客户端实时状态同步与跨窗口工具审批演示](docs/media/08-multi-client-sync-demo.gif)
+
+[高清 MP4](docs/media/08-multi-client-sync-demo.mp4)
+
+### 3. 内置零 Token 命令 `/context` 与 `/quota`
 
 在对话中直接输入 `/context` 查看当前上下文窗口占用与累计 Token，或输入 `/quota` / `/usage` 查询 Google Antigravity 的周额度与 5 小时剩余额度，全程不消耗模型 Token。
 
@@ -34,33 +55,29 @@ Antigravity 读取工作区源码后，在运行 `moon test` 前弹出 VS Code �
 
 [高清 MP4](docs/media/06-config-context-quota-demo.mp4) · [`/context` 截图](docs/media/06-slash-context.png) · [`/quota` 截图](docs/media/06-slash-quota.png)
 
-### 3. Google Antigravity 8 模型切换与工作区对话
+### 4. Google Antigravity 8 模型切换与工作区对话
 
-在 VS Code Agents 窗口中直接浏览并切换全部 8 个 Antigravity 真实模型。
+在 VS Code Agents 窗口中直接浏览并切换全部 Antigravity 真实模型。
 
 ![Google Antigravity 模型列表与工作区对话演示](docs/media/04-agy-acp-demo.gif)
 
 [高清 MP4](docs/media/04-agy-acp-demo.mp4) · [模型选择器截图](docs/media/04-agy-acp-models.png) · [工作区对话截图](docs/media/04-agy-acp-chat.png)
 
-### 4. 自定义 MoonBit AHP Host + 交互式工具审批
+### 5. 桥接第三方 ACP Agent：`pi-acp` 工具调用演示
+
+通过 `moon run examples/vscode_launch -- --acp-cmd pi-acp --provider pi --name "Pi"` 将 `pi-acp` 接入 VS Code Agents 窗口。Pi 依次发起 `read` 工具调用读取工作区内的 `config.json` 与 `src/calc.mbt`，在界面完整展示工具调用状态与输入输出，并总结项目版本与导出的 MoonBit 函数。
+
+![pi-acp 工具调用演示](docs/media/07-pi-acp-tool-call-demo.gif)
+
+[高清 MP4](docs/media/07-pi-acp-tool-call-demo.mp4)
+
+### 6. 自定义 MoonBit AHP Host + 交互式工具审批
 
 基于 `@ahp_host.AhpHost` 用约 50 行 MoonBit 代码编写独立 Agent Host，直连 VS Code Agents 窗口触发交互式审批，源码见 `examples/custom_host`。
 
 ![自定义 MoonBit AHP Host 交互式工具审批演示](docs/media/03-custom-host-tool-approval.gif)
 
 [高清 MP4](docs/media/03-custom-host-tool-approval.mp4) · [审批弹窗截图](docs/media/03-custom-host-tool-approval.png) · [审批完成截图](docs/media/03-custom-host-approved.png)
-
-## 功能矩阵
-
-| 分类 | 核心能力 |
-| :--- | :--- |
-| **ACP → AHP 桥接器** | 编译为原生单文件可执行程序，运行时零 Node.js 或 Python 依赖；通过 WebSocket AHP 1.2.0 将 **VS Code Agents 窗口**直连到 **Google Antigravity** 或任意 ACP v1 命令行 Agent；启动前先完成认证检查并常驻预热共享进程，新建会话延迟仅约 115ms。 |
-| **交互式对话与控制** | 实时流式输出回复与思考过程；弹出 VS Code 原生 `Allow` / `Deny` 工具权限审批卡片；支持在 8 个 Antigravity 真实模型间切换并点亮右下角原生 `1M` 上下文窗口指示器；支持在对话中途随时切换思考深度与工作模式；内置不消耗模型 Token 的 `/context` 命令用于查看上下文占用与累计 Token，以及 `/quota` 或 `/usage` 命令用于查看周额度与 5 小时剩余额度。 |
-| **MoonBit AHP 1.2.0 SDK** | 包含 `ahp`、`ahp_client`、`ahp_host`、`ahp_ws` 4 个模块化子包，方便在 MoonBit 中快速开发自定义 AHP 客户端或 Agent 服务端：提供零 I/O 协议类型与状态管理、传输无关的异步 Client 与 Host 接口、位于 `rpc/` 的独立 JSON-RPC 2.0 消息层，以及开箱即用的 WebSocket 客户端与服务端。 |
-| **协议范围：已支持** | 支持 `ping`、`initialize` 版本协商、`reconnect` 断线快照恢复、`subscribe` 与 `unsubscribe` 订阅并在客户端请求流控时自动优雅回退普通投递、`listSessions`、`createSession`、`disposeSession`、`fetchTurns`、`resolveSessionConfig`、只读工作区浏览 `resourceResolve` / `resourceList` / `resourceRead`，以及 `dispatchAction` 涵盖的 `chat/turnStarted`、`chat/turnCancelled`、`chat/toolCallConfirmed`、`chat/draftChanged`、`chat/isReadChanged`、`chat/configChanged`、`session/configChanged`、`session/titleChanged`、`session/activeClientSet`、`session/isReadChanged`、`session/isArchivedChanged` 与 `root/configChanged`。 |
-| **协议范围：暂不在本期** | 未实现能力按 JSON-RPC 规范返回明确错误：SQLite 持久化存储与消息重放缓冲、文件写入与文件变更监听、Git 变更面板、远程终端及窗口流控。 |
-| **本地安全与稳定性** | 默认仅允许本机 `127.0.0.1:18765` 访问；强制令牌鉴权，每次启动自动生成随机令牌并拼入连接 URL；严格将文件浏览限制在允许的工作区目录内并阻止通过符号链接越界读取外部文件；通过来源白名单阻止本机其他浏览器网页私连驱动 Agent，默认仅放行 VS Code 与本地原生客户端；默认不在终端打印对话与工具原文，仅在开启 `--verbose` 时记录；单个连接异常互不影响，并对广播与审批设置超时保护。 |
-| **跨平台与可运行示例** | 原生支持 Linux、macOS 与 Windows，经三平台自动 CI 验证；附带可直接运行的示例：`client_demo` 演示完整客户端交互、`custom_host` 演示带工具审批的自定义 Agent、`vscode_launch` 一键拉起 VS Code Agents 窗口，并支持直接桥接 `pi-acp` 等第三方 ACP Agent。 |
 
 ## 架构与子包划分
 
@@ -86,7 +103,7 @@ VS Code Agents Window / AHP Client
 
 前置环境：
 - [MoonBit 工具链](https://www.moonbitlang.com/download/)，要求 `moonc >= 1.0.0-rc3`。
-- 已登录并加入 `$PATH` 的 [Google Antigravity CLI](https://antigravity.google/) `agy`，或任意兼容 ACP v1 的 CLI Agent 如 `pi-acp`；运行 `--mock` 或 `examples/client_demo` 时不需要。
+- 已登录并加入 `$PATH` 的 [Google Antigravity CLI](https://antigravity.google/) `agy`，或任意兼容 ACP v1 的 CLI Agent 如 `pi-acp`；运行 `--mock` 或 `examples/custom_host` 时不需要。
 
 在已有 MoonBit 项目中引入 SDK 依赖：
 
@@ -268,11 +285,11 @@ async fn run_client() -> Unit {
 
 ## 可运行示例
 
-完整示例说明见 [`examples/README.md`](examples/README.md)，前 2 个示例完全离线、无需安装 `agy` 即可直接复现：
+完整示例说明见 [`examples/README.zh-CN.md`](examples/README.zh-CN.md)（其中 `custom_host` 完全离线、无需安装 `agy` 即可直接复现）：
 
 ```bash
-# 1. 自包含的回环 WebSocket 客户端 + 自定义 AhpHost 流式端到端示例
-moon run examples/client_demo
+# 1. 真实 ACP-to-AHP 回环 WebSocket 客户端示例（支持传入自定义提示词，不传则使用默认提示词）
+moon run examples/client_demo -- "用 3 点介绍 AHP 协议"
 
 # 2. 自定义 MoonBit AHP Host 示例，监听 127.0.0.1:18766/ahp 并演示交互式工具审批
 moon run examples/custom_host
@@ -283,10 +300,13 @@ moon run cmd/main -- --acp-cmd pi-acp --provider pi --name "Pi"
 # 4. 一键启动桥接并拉起 VS Code Agents 窗口连接指定工作区
 #    自动使用隔离配置目录、跳过首次欢迎弹窗并禁用本地 skills 扫描
 moon run examples/vscode_launch -- /path/to/workspace
+
+# 5. 多客户端同步交互式演示：同时拉起 2 个 VS Code Agents 窗口并挂载 MoonBit 实时状态观察者
+moon run examples/multi_client_demo -- /path/to/workspace
 ```
 
 更多截图：[`client_demo` 终端运行截图](docs/media/01-client-demo.png)。
 
 ## 开源协议
 
-[MIT](LICENSE)
+[MIT](LICENSE)。协议规范与桥接设计参考了 [microsoft/agent-host-protocol](https://github.com/microsoft/agent-host-protocol)（MIT）与 [formulahendry/ahp-acp-gateway](https://github.com/formulahendry/ahp-acp-gateway)（MIT），本项目为基于 MoonBit 的独立原生实现（非代码移植）。
